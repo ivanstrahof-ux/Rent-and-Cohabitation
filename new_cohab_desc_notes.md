@@ -1,0 +1,100 @@
+# new_cohab_desc.do: how it differs from new_cohab.do
+
+`new_cohab_desc.do` is the descriptive version of `new_cohab.do`. It keeps
+the same outcomes (people who began living with an unmarried partner in the
+12 months before the interview, per 1,000 people at risk, by unit x year x
+age group), but reads every estimate as a conditional association (a rent
+slope), not an effect of rent. These notes used to be the "What changes from
+new_cohab.do" part of its header.
+
+1. **No house-price control in the main specification.** Holding prices
+   fixed keeps only the rent movement that prices don't share, which strips
+   out the demand-driven reasons for rent rising. The price control is a
+   check: `alt<j>p` in `new_cohab_desc.do`, and `spec1` in
+   `new_cohab_desc_checks.do` (with `mainrent = idx2`, `spec1` is
+   `new_cohab.do`'s A1).
+
+2. **Levels and growth.**
+   - *Levels* (main1-main2, and the alternative rent measures):
+
+     ```
+     h[u,t,a] = b lnR[u,t] + FE(unit x age x MIGPUMA vintage)
+              + FE(division x year x age) + e
+     ```
+
+     compare a unit's high-rent years with its own low-rent years, relative
+     to the rest of its division in the same year.
+   - *Differences* (main3-main6, rent growth): k-year changes, k = `fdmain`
+     (the growth rows in `new_cohab_desc_checks.do` use each k in its `fdk`):
+
+     ```
+     h[u,t,a] - h[u,t-k,a] = b (lnR[u,t] - lnR[u,t-k])
+                           + FE(division x year x age) [+ FE(unit x age)] + e
+     ```
+
+     compare k-year rent growth with k-year growth in move-ins. Without unit
+     x age effects, a unit's growth is compared with the other units in its
+     division over the same years. With them (unit x age trends in levels),
+     a unit's faster-growth periods are compared with its own slower-growth
+     periods: the literal "within a metro, when rent goes up more"
+     comparison. Differences that span the 2012 MIGPUMA change get their own
+     unit x age effects, the counterpart of the vintage effects in levels.
+     Weights 1 / (1/atrisk[t] + 1/atrisk[t-k]), to which a change's sampling
+     variance is about proportional.
+   - *No time effects* (main7-main8): h_new in levels and differences without
+     year effects, SEs clustered by unit and year, so they include the
+     national co-movement of rents and move-ins.
+   - *Trends in levels* (main9-main10): main1-main2 plus unit x age linear
+     trends.
+
+3. **Division x year x age effects stay:** they define "more" (more than in
+   the rest of the division that year). `spec2` (in
+   `new_cohab_desc_checks.do`) uses national effects.
+
+4. **Rent measures** (with `use2020 = 0`, 2020 is missing, which sets the
+   outcome years). `mainrent` picks the main one; it is `lnR_all` by
+   default.
+   - `idx2`: `new_cohab.do`'s market-rent index and its main measure, from
+     renters who moved in within 23 months: rents on newly signed leases,
+     closest to what a couple setting up a home would pay. Outcome years
+     2007-2019. It is built from recent movers, new couples included;
+     `lnR_all` on the same cells (the coverage rows in
+     `new_cohab_desc_checks.do`) and `new_cohab.do`'s idx2nc check answer
+     that. Its stored sampling variance gives the noise rows there.
+   - `lnR_all`: all cash renters, a fixed-weight index of 1-3 bedroom
+     medians. Every unit, outcome years 2006-2019. Sitting tenants' rents lag
+     market rents, so it is smoother than a market index.
+   - `lnZ`: ZORI, Zillow's repeat-rent index of asking rents: rent changes
+     for the same units. Metros only; complete years from 2015, so outcome
+     years 2016-2019 and 2021. Needs `zori_files` (empty by default) and the
+     crosswalk files.
+
+   The coverage rows (`new_cohab_desc_checks.do`) rerun each pair of
+   measures on the cells both cover, so the measures' differences aren't
+   differences between samples. `mainonly = 1` drops every measure but the
+   main one, so no other measure's results are run or shown.
+
+5. **Bartik shock, employment rate and in-migration** are robustness checks
+   (local demand controls, in `new_cohab_desc_checks.do`), not part of the
+   main specification.
+
+6. **The placebo outcomes become the comparison with other moves:** how fast
+   new couples who both moved rise with rent compared with other moves
+   (cohabiting and married couples relocating together, singles arriving
+   from another state or abroad), in levels and in fdmain-year differences.
+   The p rows (new couples minus the mean of the other three) are the
+   summary comparison.
+
+7. **Rent relative to income** (income rows): the main results with log
+   median personal income (wage or total income, `incmeas`) held fixed, so
+   the rent coefficient is rent rising faster than income.
+
+8. **Robustness checks are in `new_cohab_desc_checks.do`**, run after
+   `new_cohab_desc.do`: coverage of the rent measures, rent growth over each
+   length in its `fdk`, timing of rent (rent in t, in t-1, both, and leads),
+   specification checks (prices, national effects, vintage effects,
+   unweighted, metros only, large units only), the 2012 geography check,
+   noise in idx2, results by age group and local demand controls.
+
+**Dropped:** the index checks (I rows), the demand-proxy rows (PD), the
+tenure ladder (section B) and the checks against earlier files.
