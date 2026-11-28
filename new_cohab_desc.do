@@ -149,7 +149,7 @@
 *      rents, prices, ZORI and income
 *   3. Analysis, in four groups of results. Each group's name is the sec
 *      variable in ncd_results, and its row ids start with the prefix shown:
-*        main      Main results (main1-main8), written out as plain reghdfe
+*        main      Main results (main1-main10), written out as plain reghdfe
 *                  commands
 *        altrent   Alternative rent measures: levels for each measure on all
 *                  the cells it covers (alt)
@@ -1811,7 +1811,7 @@ quietly {
         using "`outdir'/ncd_results`tag'.dta", replace
 
     *------------------------------------------------------------------------------
-    * MAIN RESULTS: main1-main8 (sec main; the main rent measure)
+    * MAIN RESULTS: main1-main10 (sec main; the main rent measure)
     *
     * One observation = unit (metro or state remainder) x year x age group.
     *   main1-main2  levels
@@ -1831,9 +1831,12 @@ quietly {
     *          they include the national co-movement of rents and move-ins. SEs
     *          clustered by unit and year; with about a dozen years they are
     *          rough.
+    *   main9-main10  main1-main2 + unit x age linear trends (g_ma#c.year):
+    *          a unit's high-rent years compared with its own trend, not just
+    *          its own mean
     *   rent   log rent (mainrent), year t or mean of years t-1 and t (rtime);
     *          no price control
-    *   SEs clustered by unit (main1-main6)
+    *   SEs clustered by unit (main1-main6, main9-main10)
     * b is per 1,000 at risk per log point of rent, so b/10 is roughly the
     * difference in move-ins that goes with 10% higher rent (levels) or 10
     * percentage points more rent growth (differences). Not an effect of rent.
@@ -1883,18 +1886,18 @@ quietly {
     `sh' reghdfe dh_new drent [aw = wd_m], absorb(g_ma gj_m) vce(cluster metro year)
     estimates store main8
 
-	`sh' di as txt _n "main9. All new cohabitations, levels, + unit x age trends"
-    `sh' di as txt "(SEs by unit and year)"
-    `sh' reghdfe h_new rent [aw = atrisk], absorb(`fe_unit' g_ma#c.year) vce(cluster metro year)
+    `sh' di as txt _n "main9. All new cohabitations, levels, + unit x age trends"
+    `sh' reghdfe h_new rent [aw = atrisk], absorb(`fe_main' g_ma#c.year) vce(cluster metro)
     estimates store main9
-	
-	`sh' di as txt _n "main10. Both moved, levels, + unit x age trends"
-    `sh' di as txt "(SEs by unit and year)"
-    `sh' reghdfe h_both rent [aw = atrisk], absorb(`fe_unit' g_ma#c.year) vce(cluster metro year)
+
+    `sh' di as txt _n "main10. Both moved, levels, + unit x age trends"
+    `sh' reghdfe h_both rent [aw = atrisk], absorb(`fe_main' g_ma#c.year) vce(cluster metro)
     estimates store main10
-	
-    `sh' di as txt _n "Levels. Columns: main1 h_new, main2 h_both, main7 h_new without time effects"
-    `sh' estimates table main1 main2 main7, keep(rent) b(%9.3f) se(%9.3f) p(%5.3f) stats(N N_clust)
+
+    `sh' di as txt _n "Levels. Columns: main1 h_new, main2 h_both, main7 h_new without time effects,"
+    `sh' di as txt "main9 h_new + trends, main10 h_both + trends"
+    `sh' estimates table main1 main2 main7 main9 main10, keep(rent) b(%9.3f) se(%9.3f) p(%5.3f) ///
+        stats(N N_clust)
     `sh' di as txt _n "`fdmain'-year differences. Columns: main3 h_new, main4 + trends, main5 h_both,"
     `sh' di as txt "main6 + trends, main8 h_new without time effects"
     `sh' estimates table main3 main4 main5 main6 main8, keep(drent) b(%9.3f) se(%9.3f) p(%5.3f) ///
@@ -1902,7 +1905,7 @@ quietly {
     `sh' di as txt "(Results rows alt11 and alt13 are main1 and main2 again, next to the other rent"
     `sh' di as txt "measures.)"
 
-    * Save main1-main8 to the results file, with elasticities and the rent
+    * Save main1-main10 to the results file, with elasticities and the rent
     * variation each one uses. Bookkeeping only: the same regressions as above,
     * one line each.
     local dsf dh_new < . & drent < . & wd_m < .
@@ -1926,10 +1929,10 @@ quietly {
     `sh' _fp dh_new drent if `dsf', h(`H') id(main8) sec(main) dep(h_new) ymvar(h_new) ///
         absorb(g_ma gj_m) w(wd_m) vce(cluster metro year) rent(`mainrent') xsd ///
         spec("h_new, `fdmain'-year differences, no time effects")
-	`sh' _fp h_new rent if rent < ., h(`H') id(main9) sec(main) absorb(`fe_main' g_ma#c.year) ///
-    w(atrisk) rent(`mainrent') xsd spec("h_new, levels, + unit x age trends")
-	`sh' _fp h_both rent if rent < ., h(`H') id(main10) sec(main) absorb(`fe_main' g_ma#c.year) ///
-    w(atrisk) rent(`mainrent') xsd spec("h_both, levels, + unit x age trends")
+    `sh' _fp h_new rent if rent < ., h(`H') id(main9) sec(main) absorb(`fe_main' g_ma#c.year) ///
+        w(atrisk) rent(`mainrent') xsd spec("h_new, levels, + unit x age trends")
+    `sh' _fp h_both rent if rent < ., h(`H') id(main10) sec(main) absorb(`fe_main' g_ma#c.year) ///
+        w(atrisk) rent(`mainrent') xsd spec("h_both, levels, + unit x age trends")
 
 
     *------------------------------------------------------------------------------
@@ -2212,7 +2215,7 @@ quietly {
         noi di as txt "SE / mean; xsd = rent variation the regression uses; ylo-yhi = outcome years."
     }
     if `s_main' {
-        noi di as txt _n "Main results (main1-main8; main7-main8: no time effects, SEs by unit and year)"
+        noi di as txt _n "Main results (main1-main10; main7-main8: no time effects, SEs by unit and year)"
         noi list id spec b se p el mde_el xsd N G ylo yhi if sec == "main" & key, noobs ///
             abbreviate(8) separator(0)
     }
