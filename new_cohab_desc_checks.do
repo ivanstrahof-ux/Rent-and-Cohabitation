@@ -32,7 +32,7 @@
 *   age       Results by age group (age)
 *   demand    Local demand controls (dem)
 * Each group's comment block in section 2 says what its id digits mean.
-* main1-main8 are in new_cohab_desc.do's ncd_results; section 3 shows them
+* main1-main10 are in new_cohab_desc.do's ncd_results; section 3 shows them
 * first, for comparison.
 *
 * Sections
