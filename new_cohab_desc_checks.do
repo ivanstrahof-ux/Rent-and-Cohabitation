@@ -18,6 +18,8 @@
 *   nc_employment  Bartik shock and employment rate (demand rows; optional)
 *   nc_stcells     couples who both moved from different states (vintage
 *                  rows; optional)
+* (the nc_ files are built by new_cohab_desc_build.do, which
+* new_cohab_desc.do includes)
 *
 * Groups of results. Each group's name is the sec variable in ncd_checks, and
 * its row ids start with the prefix shown:
@@ -144,7 +146,7 @@ di as txt "new_cohab_desc.do ran with mainrent = `mainrent' (rent measures with 
 di as txt "rtime = `rtime', vintfe = `vintfe', fdmain = `fdmain', agecuts = `agecuts', ctlout = `ctlout'."
 
 *------------------------------------------------------------------------------
-* Programs. _agegrp, _fp and _lc are the same as in new_cohab_desc.do.
+* Programs. _agegrp, _fp, _post and _lc are the same as in new_cohab_desc.do.
 *------------------------------------------------------------------------------
 * agegrp = lower bound of each age group in cuts (missing outside them)
 capture program drop _agegrp
@@ -160,9 +162,9 @@ program define _agegrp
     }
 end
 
-* _fp ("fit and post"): run one regression quietly, print one line (b and SE
-* on the first regressor, N, clusters) and save one row per regressor to the
-* results file. Used for every row here but the noise rows (_noise).
+* _fp ("fit and post"): run one regression quietly, then save it with _post
+* (one line printed, one row per regressor in the results file).
+* Used for every row here but the noise rows (_noise).
 *
 *     _fp y x1 [x2 ...] [if], h(handle) id(alt11) sec(altrent) absorb(<FE>) ///
 *         spec("description") [w(wt) rent(lnR_all) dep(h_new) ymvar(h_new) ///
@@ -172,22 +174,9 @@ end
 *
 *     reghdfe y x1 x2 ... [if] [aw = wt], absorb(<FE>) vce(cluster metro)
 *
-* (or with the vce() given).
-*
-* The options:
-*   h()      the results file (the postfile opened in section 2)
-*   id()     row name;  sec()  which section 3 table it goes in
-*   spec()   description;  rent()  rent measure (label only)
-*   dep()    outcome label (default: y)
-*   absorb() fixed effects, as in reghdfe;  w()  aweight (none: unweighted)
-*   ymvar()  variable whose mean in the sample is the outcome mean for the
-*            elasticity (default: y): the level, for outcomes in differences
-*   xsd      also save the SD of x1 left after the fixed effects and the
-*            other regressors, i.e. the variation its coefficient uses
-*   test()   also save the p-value of a joint test of these regressors
-*   vce()    variance option for reghdfe (default: cluster metro)
-* Also saves the first and last outcome year in the sample. Sets fp_ok and
-* fp_ym in the caller and leaves the estimates in e().
+* (or with the vce() given). w() is the aweight (none: unweighted); the
+* other options are _post's. Sets fp_ok and fp_ym in the caller and leaves
+* the estimates in e().
 capture program drop _fp
 program define _fp
     syntax varlist(min=2 numeric) [if], H(name) ID(string) SEC(string) SPEC(string) ///
@@ -203,6 +192,51 @@ program define _fp
         c_local fp_ok 0
         exit
     }
+    local opts
+    foreach o in test rent dep ymvar {
+        if `"``o''"' != "" local opts `opts' `o'(``o'')
+    }
+    _post, h(`h') id(`id') sec(`sec') spec(`"`spec'"') absorb(`absorb') `opts' `xsd'
+    c_local fp_ok 1
+    c_local fp_ym `fp_ym'
+end
+
+* _post: save the regression in e() to the results file, without running it
+* again: print one line (b and SE on the first regressor, N, clusters) and
+* save one row per regressor. The main table writes each regression out as a
+* plain reghdfe command and saves it this way; _fp uses it for every other
+* row. The outcome, regressors, weights and sample come from e().
+*
+*     reghdfe y x1 [x2 ...] [aw = wt], absorb(<FE>) vce(cluster metro)
+*     _post, h(handle) id(main1) sec(main) spec("description") ///
+*         [rent(lnR_all) dep(h_new) ymvar(h_new) xsd test(vars) absorb(<FE>)]
+*
+* The options:
+*   h()      the results file (the postfile opened in section 2)
+*   id()     row name;  sec()  which section 3 table it goes in
+*   spec()   description;  rent()  rent measure (label only)
+*   dep()    outcome label (default: the outcome)
+*   ymvar()  variable whose mean in the sample is the outcome mean for the
+*            elasticity (default: the outcome): the level, for outcomes in
+*            differences
+*   xsd      also save the SD of x1 left after the fixed effects and the
+*            other regressors, i.e. the variation its coefficient uses
+*   test()   also save the p-value of a joint test of these regressors
+*   absorb() the fixed effects, for xsd (default: e(absvars), those of the
+*            regression in e())
+* Also saves the first and last outcome year in the sample. Sets fp_ym in
+* the caller and leaves the estimates in e().
+capture program drop _post
+program define _post
+    syntax, H(name) ID(string) SEC(string) SPEC(string) [ABSorb(string) TEST(varlist) ///
+        RENT(string) DEP(string) YMVar(varname) XSD]
+    local y `e(depvar)'
+    local x : colnames e(b)
+    local cons _cons
+    local x : list x - cons
+    if "`absorb'" == "" local absorb `e(absvars)'
+    local wexp
+    if "`e(wtype)'" != "" local wexp [`e(wtype)' `e(wexp)']
     local N  = e(N)
     local G  = e(N_clust)
     local df = e(df_r)
@@ -257,7 +291,6 @@ program define _fp
             local first 0
         }
     }
-    c_local fp_ok 1
     c_local fp_ym `ym'
 end
 
@@ -358,8 +391,8 @@ end
 *==============================================================================
 * 1. Variables only the checks use
 *    1a. Bartik shock and employment rate (year t), from nc_employment (built
-*        by new_cohab_desc.do's person pass when every extract has ind1990
-*        and incwage)
+*        in new_cohab_desc_build.do's person pass when every extract has
+*        ind1990 and incwage)
 *    1b. In-migration: share of people `alo'-`ahi' who lived in another state
 *        or abroad a year ago (year t). A rough proxy for arrivals: moves
 *        between states inside a metro count too.
@@ -442,7 +475,7 @@ if `hasstc' {
     tempfile stc
     save `stc'
 }
-else di as txt "No nc_stcells (new_cohab_desc.do's section 1d): no hu_bst in the vintage rows."
+else di as txt "No nc_stcells (new_cohab_desc_build.do, section 1d): no hu_bst in the vintage rows."
 
 * The cells, with all of the above
 use "`outdir'/ncd_cells`tag'.dta", clear
@@ -713,7 +746,7 @@ quietly {
     *   5 hu_bany  both moved, from anywhere (the counterpart of h_both;
     *              includes existing couples relocating)
     *   6 hu_bst   both moved, from different states or countries (nc_stcells,
-    *              new_cohab_desc.do's section 1d)
+    *              new_cohab_desc_build.do's section 1d)
     * vinL<i>w, vinL<i>o: levels with and without unit x age x vintage effects
     * vinF<i>w, vinF<i>o: fdmain-year differences with and without unit x age
     *                     effects for differences spanning 2012
