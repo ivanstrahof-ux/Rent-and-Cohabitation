@@ -24,15 +24,16 @@
 *   1. No house-price control in the main specification. Holding prices
 *      fixed keeps only the rent movement that prices don't share, which
 *      strips out the demand-driven reasons for rent rising. The price
-*      control is one specification check (spec1; with mainrent = idx2,
-*      spec1 is A1).
+*      control is a check: alt<j>p here, and spec1 in
+*      new_cohab_desc_checks.do (with mainrent = idx2, spec1 is A1).
 *   2. Levels and growth.
 *        Levels (main1-main2, alternative rent measures)
 *          h[u,t,a] = b lnR[u,t] + FE(unit x age x MIGPUMA vintage)
 *                   + FE(division x year x age) + e
 *          compare a unit's high-rent years with its own low-rent years,
 *          relative to the rest of its division in the same year.
-*        Differences (main3-main6, rent growth): k-year changes, k in fdk
+*        Differences (main3-main6, rent growth): k-year changes, k = fdmain
+*          (new_cohab_desc_checks.do's growth rows use each k in its fdk)
 *          h[u,t,a] - h[u,t-k,a] = b (lnR[u,t] - lnR[u,t-k])
 *                   + FE(division x year x age) [+ FE(unit x age)] + e
 *          compare k-year rent growth with k-year growth in move-ins.
@@ -49,7 +50,8 @@
 *          without year effects, SEs clustered by unit and year, so they
 *          include the national co-movement of rents and move-ins.
 *   3. Division x year x age effects stay: they define "more" (more than in
-*      the rest of the division that year). spec2 uses national effects.
+*      the rest of the division that year). spec2 (in
+*      new_cohab_desc_checks.do) uses national effects.
 *   4. Rent measures (with use2020 = 0, 2020 is missing, which sets the
 *      outcome years):
 *        idx2     new_cohab.do's market-rent index, from renters who moved in
@@ -57,9 +59,9 @@
 *                 what a couple setting up a home would pay. Outcome years
 *                 2007-2019. The main measure by default. It is built from
 *                 recent movers, new couples included; lnR_all on the same
-*                 cells (coverage rows) and new_cohab.do's idx2nc check
-*                 answer that. Its stored sampling variance gives the noise
-*                 rows.
+*                 cells (new_cohab_desc_checks.do's coverage rows) and
+*                 new_cohab.do's idx2nc check answer that. Its stored
+*                 sampling variance gives the noise rows there.
 *        lnR_all  all cash renters: fixed-weight index of 1-3 bedroom
 *                 medians. Every unit, outcome years 2006-2019. Sitting
 *                 tenants' rents lag market rents, so it is smoother than a
@@ -68,12 +70,13 @@
 *                 changes for the same units. Metros only; complete years
 *                 from 2015, so outcome years 2016-2019 and 2021. Needs
 *                 zori_files (empty by default) and the crosswalk files.
-*      The coverage rows rerun each pair of measures on the cells both
-*      cover, so the measures' differences aren't differences between
-*      samples. mainonly = 1 drops every measure but the main one, so no
-*      other measure's results are run or shown.
+*      The coverage rows (new_cohab_desc_checks.do) rerun each pair of
+*      measures on the cells both cover, so the measures' differences aren't
+*      differences between samples. mainonly = 1 drops every measure but the
+*      main one, so no other measure's results are run or shown.
 *   5. Bartik shock, employment rate and in-migration are robustness checks
-*      (local demand controls), not part of the main specification.
+*      (local demand controls, in new_cohab_desc_checks.do), not part of the
+*      main specification.
 *   6. The placebo outcomes become the comparison with other moves: how fast
 *      new couples who both moved rise with rent compared with other moves
 *      (cohabiting and married couples relocating together, singles arriving
@@ -83,13 +86,12 @@
 *   7. Rent relative to income (income rows): the main results with log
 *      median personal income (wage or total income, incmeas) held fixed,
 *      so the rent coefficient is rent rising faster than income.
-*   Also, for the main rent measure: timing of rent (rent in t, in t-1,
-*   both, and leads), specification checks (prices, national effects,
-*   vintage effects, unweighted, metros only) and results by age group.
-*   Noise checks: the specification checks rerun main1, main2, main3 and
-*   main5 on large units only (a fixed set with at least bigmin renter
-*   households behind the rent measure in every year), and the noise rows
-*   estimate how much ACS sampling noise in idx2 pulls b toward zero.
+*   8. Robustness checks are in new_cohab_desc_checks.do, run after this
+*      file: coverage of the rent measures, rent growth over each length in
+*      its fdk, timing of rent (rent in t, in t-1, both, and leads),
+*      specification checks (prices, national effects, vintage effects,
+*      unweighted, metros only, large units only), the 2012 geography check,
+*      noise in idx2, results by age group and local demand controls.
 *   Dropped: the index checks (I rows), the demand-proxy rows (PD), the
 *   tenure ladder (section B) and the checks against earlier files.
 *
@@ -108,7 +110,7 @@
 * tenure_contrast.do). With remainders = 1, each state's CPUMAs that no metro
 * takes form one more unit, coded 90000 + STATEICP: rural areas plus CPUMAs
 * that fell short of minshare in a metro. Units don't change over time. ACS
-* rent indexes cover the remainders; ZORI doesn't. Prices (spec1) come from
+* rent indexes cover the remainders; ZORI doesn't. Prices (alt<j>p) come from
 * FHFA's CBSA index and, for remainders, its State Nonmetropolitan Areas
 * index (hpi_rem).
 *
@@ -141,30 +143,22 @@
 *   1. Person pass: new cohabitations by unit x year x single year of age;
 *      householders' MOVEDIN; workers by industry. 1b: comparison move
 *      counts. 1c: income by unit and year. 1d: couples who both moved
-*      from different states
-*   2. Exposures: ACS rent indexes (lnR_all, idx2), prices, ZORI, Bartik
-*      shock, employment rate, in-migration
-*   3. Analysis, in twelve groups of results. Each group's name is the sec
+*      from different states. Workers by industry (the Bartik shock) and 1d
+*      (the 2012 geography check) are for new_cohab_desc_checks.do.
+*   2. Exposures: ACS rent indexes (lnR_all, idx2); a unit x year panel of
+*      rents, prices, ZORI and income
+*   3. Analysis, in four groups of results. Each group's name is the sec
 *      variable in ncd_results, and its row ids start with the prefix shown:
 *        main      Main results (main1-main8), written out as plain reghdfe
 *                  commands
 *        altrent   Alternative rent measures: levels for each measure on all
 *                  the cells it covers (alt)
-*        coverage  Controlling for coverage in alternative rent measures:
-*                  each pair of measures on the cells both cover (cov)
-*        growth    Rent growth: k-year differences (grow)
-*        timing    Timing of rent: t, t-1 and leads (time)
-*        spec      Specification checks of main1, and large units only (spec)
-*        vintage   2012 geography check: outcomes with and without the 2012
-*                  MIGPUMA effects (vinL levels, vinF differences)
-*        noise     Noise in idx2: reliability and corrected b (noise)
-*        age       Results by age group (age)
-*        demand    Local demand controls (dem)
 *        income    Rent relative to income (incL levels, incF differences)
 *        moves     Comparison with other moves (movL levels, movF differences)
 *      Each group's comment block in section 3 says what its id digits
 *      mean. All but main's plain regressions use the helper _fp, or _stack
-*      for moves.
+*      for moves. The other eight groups (coverage, growth, timing, spec,
+*      vintage, noise, age, demand) are in new_cohab_desc_checks.do.
 *   4. Summary: a headline table of about 20 key rows from across the
 *      groups, then the full tables of the groups shown (display,
 *      showgroups). Also written to its own short log.
@@ -178,7 +172,9 @@
 * This file's own outputs: the log (new_cohab_desc), the summary log
 * (new_cohab_desc_summary: section 4 only), ncd_exposures, ncd_cells,
 * ncd_results (.dta and .csv; every row, whatever display shows). Names
-* end in 0010, or 0010r with remainders.
+* end in 0010, or 0010r with remainders. new_cohab_desc_checks.do reads
+* ncd_cells and ncd_exposures, and the settings this run used, which are
+* stored in ncd_cells.
 *
 * Packages: reghdfe and ftools.
 *==============================================================================
@@ -231,41 +227,26 @@ local incmeas    lnW                 // income rows: lnW (median INCWAGE of 18-4
                                      //   wages) or lnI (median INCTOT, total personal income)
 local vintfe     0                   // 1 = unit x age x MIGPUMA-vintage FE (and their counterpart
                                      //   in differences)
-local fdk        1 3                 // rent growth rows: lengths of the differences, in years
 local fdmain     3                   // the differences in main3-main8 and the comparison with other moves
-local ctlout     h_new h_one h_both        // outcomes for the timing and local demand rows
+local ctlout     h_new h_one h_both  // outcomes for the income rows (and, in
+                                     //   new_cohab_desc_checks.do, the timing and local demand rows)
 local cmprents   lnR_all lnZ         // comparison with other moves: measures besides the main one
                                      //   (those without data, or all with mainonly = 1, are skipped)
 local mincell_all 20                 // min renter households per unit-year-bedroom cell (lnR_all)
 local mincell_mkt 30                 // min renter households per unit-year (idx2)
-local bigmin_all 300                 // large units (spec6-spec9): renter households behind lnR_all
-                                     //   (nR_all, 1-3 bedrooms) in every year; about 100 per bedroom group
-local bigmin_mkt 100                 // the same for idx2 (households behind it, n2), when mainrent = idx2
-local noisereps  20                  // noise rows: simulated draws of idx2's sampling noise
 local display    brief               // brief: run and save every row, but show only the summary:
                                      //   the headline table (about 20 key rows) and the groups in
                                      //   showgroups. full: also show each regression as it runs
                                      //   and every group's table
-local showgroups ""           // with display = brief, groups whose full tables are shown
+local showgroups ""                  // with display = brief, groups whose full tables are shown
                                      //   too, e.g. "income moves"; "" for none. Groups: main
-                                     //   altrent coverage growth timing spec vintage noise age
-                                     //   demand income moves
+                                     //   altrent income moves (the other groups are in
+                                     //   new_cohab_desc_checks.do)
 
 local okz : list mainrent in zori_names
 if !inlist("`mainrent'", "idx2", "lnR_all") & !`okz' {
     di as error "mainrent must be lnR_all, idx2 or a name in zori_names (`zori_names')"
     exit 198
-}
-foreach k of local fdk {
-    capture confirm integer number `k'
-    if _rc {
-        di as error "fdk must list positive whole numbers of years"
-        exit 198
-    }
-    if `k' < 1 {
-        di as error "fdk must list positive whole numbers of years"
-        exit 198
-    }
 }
 capture confirm integer number `fdmain'
 if _rc {
@@ -294,7 +275,7 @@ if !inlist("`display'", "brief", "full") {
     di as error "display must be brief or full"
     exit 198
 }
-local allgroups main altrent coverage growth timing spec vintage noise age demand income moves
+local allgroups main altrent income moves
 local badg : list showgroups - allgroups
 if "`badg'" != "" {
     di as error "showgroups: unknown group(s) `badg'. The groups: `allgroups'"
@@ -306,17 +287,6 @@ local sgroups `showgroups'
 if "`display'" == "full" local sgroups `allgroups'
 local sh
 if "`display'" == "full" local sh noisily
-foreach v in noisereps bigmin_all bigmin_mkt {
-    capture confirm integer number ``v''
-    if _rc {
-        di as error "`v' must be a positive whole number"
-        exit 198
-    }
-    if ``v'' < 1 {
-        di as error "`v' must be a positive whole number"
-        exit 198
-    }
-}
 foreach p in reghdfe ftools {
     capture which `p'
     if _rc {
@@ -540,88 +510,13 @@ program define _stack
         rent(`rent') coef(diff) ym(1) spec("`lab': pb_both minus the other three's mean")
 end
 
-* _noise: reliability of a rent regressor and attenuation-corrected b
-* (section 3's noise rows).
-*     _noise y x [if], nvar(prefix) reps(#) absorb(<FE>) w(wt) h(handle) ///
-*         id(noiseL1) spec("description") [dep(h_new) ymvar(h_new)]
-* x is the rent regressor; prefix1-prefix<reps> are simulated sampling noise
-* in x, built the same way as x. Runs reghdfe y x (clustered by unit),
-* residualizes x and each noise draw on the same fixed effects, weights and
-* sample, and posts three rows: b; reliab = 1 - mean residual noise
-* variance / residual variance of x; and b_corr = b / reliab, with its SE
-* scaled the same way.
-capture program drop _noise
-program define _noise
-    syntax varlist(min=2 max=2 numeric) [if], NVar(string) ABSorb(string) W(varname) ///
-        H(name) ID(string) SPEC(string) [REPS(integer 20) DEP(string) YMVar(varname)]
-    gettoken y x : varlist
-    local x = strtrim("`x'")
-    capture quietly reghdfe `y' `x' `if' [aw = `w'], absorb(`absorb') vce(cluster metro)
-    if _rc {
-        noisily di as error "  `id': reghdfe failed (rc = " _rc "): `spec'"
-        exit
-    }
-    local b  = _b[`x']
-    local se = _se[`x']
-    local df = e(df_r)
-    local N  = e(N)
-    local G  = e(N_clust)
-    local p  = 2 * ttail(`df', abs(`b' / `se'))
-    tempvar s xr nr
-    quietly gen byte `s' = e(sample)
-    local yv `y'
-    if "`ymvar'" != "" local yv `ymvar'
-    if "`dep'" == "" local dep `y'
-    quietly summarize `yv' if `s' [aw = `w']
-    local ym = r(mean)
-    quietly summarize year if `s', meanonly
-    local ylo = r(min)
-    local yhi = r(max)
-    local vx = .
-    capture quietly reghdfe `x' if `s' [aw = `w'], absorb(`absorb') residuals(`xr')
-    if !_rc {
-        quietly summarize `xr' if `s' [aw = `w']
-        local vx = r(Var)
-    }
-    local vn  = 0
-    local nok = 0
-    forvalues r = 1/`reps' {
-        capture drop `nr'
-        capture quietly reghdfe `nvar'`r' if `s' [aw = `w'], absorb(`absorb') residuals(`nr')
-        if !_rc {
-            quietly summarize `nr' if `s' [aw = `w']
-            local vn = `vn' + r(Var)
-            local ++nok
-        }
-    }
-    local rel = .
-    if `nok' > 0 & `vx' < . local rel = 1 - (`vn' / `nok') / `vx'
-    local bc = .
-    local sc = .
-    if `rel' < . & `rel' > 0 {
-        local bc = `b' / `rel'
-        local sc = `se' / `rel'
-    }
-    local xs = sqrt(`vx')
-    post `h' ("`id'") ("noise") ("`dep'") ("idx2") ("`spec'") ("b") (1) (`b') (`se') (`p') ///
-        (`N') (`G') (`ym') (.) (`xs') (`ylo') (`yhi')
-    post `h' ("`id'") ("noise") ("`dep'") ("idx2") ("`spec'") ("reliab") (0) (`rel') (.) (.) ///
-        (`N') (`G') (.) (.) (`xs') (`ylo') (`yhi')
-    post `h' ("`id'") ("noise") ("`dep'") ("idx2") ("`spec'") ("b_corr") (0) (`bc') (`sc') ///
-        (`p') (`N') (`G') (`ym') (.) (`xs') (`ylo') (`yhi')
-    di as txt "  " %-9s "`id'" " " %-44s substr("`spec'", 1, 44) " b = " as res %8.3f `b' ///
-        as txt "  reliability = " as res %5.3f `rel' as txt "  corrected b = " as res %8.3f ///
-        `bc' as txt " (" as res %7.3f `sc' as txt ")"
-end
-
 * _hl: mark one results row for section 4's headline table
-*     _hl k id, grp(Main) lab("description") [dep(h_both) coef(b_corr) ptest]
+*     _hl k id, grp(Main) lab("description") [dep(h_both) coef(diff)]
 * k is the row's place in the table. Without coef(), the row is the id's key
-* row (its first regressor). ptest shows the joint p-value of the leads in
-* place of b and p (time4). Needs row, group and result in the data.
+* row (its first regressor). Needs row, group and result in the data.
 capture program drop _hl
 program define _hl
-    syntax anything, GRP(string) LAB(string) [DEP(string) COEF(string) PTEST]
+    syntax anything, GRP(string) LAB(string) [DEP(string) COEF(string)]
     gettoken k id : anything
     local id = strtrim("`id'")
     tempvar m
@@ -631,12 +526,6 @@ program define _hl
     quietly replace row    = `k'     if `m'
     quietly replace group  = "`grp'" if `m'
     quietly replace result = "`lab'" if `m'
-    if "`ptest'" != "" {
-        quietly replace p  = ptest if `m'
-        quietly replace b  = .     if `m'
-        quietly replace se = .     if `m'
-        quietly replace el = .     if `m'
-    }
 end
 
 * city|state key for matching Zillow's metro names ("Dallas, TX") to 2013
@@ -1071,7 +960,8 @@ save `stmap'
 * 0d. FHFA house prices: the annual CBSA index for metros (as in
 *     tenure_contrast.do; FHFA uses 2023 CBSA codes, three metros have other
 *     2013 codes), and the State Nonmetropolitan Areas index for remainders.
-*     Here prices enter only the price-control rows (spec1, alt<j>p).
+*     Here prices enter only the price-control rows (alt<j>p; spec1 in
+*     new_cohab_desc_checks.do).
 *------------------------------------------------------------------------------
 * Rebuilt every run (quick), so adding hpi_rem needs no rebuild
 if 1 {
@@ -1190,7 +1080,7 @@ if 1 {
 *    tenure of the home each person lives in now; single householders who
 *    stayed in their home and were at risk (new_cohab.do's section B; not
 *    used here, but built in the same pass); householders' MOVEDIN; workers
-*    by industry.
+*    by industry (the Bartik shock in new_cohab_desc_checks.do).
 *==============================================================================
 di as txt _n "{hline 78}" _n "1. Person pass" _n "{hline 78}"
 local pcore year serial perwt gq age marst sploc relate cpuma0010 migrate1d migrate1d_sp ///
@@ -1524,9 +1414,10 @@ if _rc | `rebuild' == 1 {
 
 *------------------------------------------------------------------------------
 * 1d. Couples who both moved from different states or countries, by unit x
-*     year x single year of age (section 3's 2012 geography check). State
-*     and country codes (MIGPLAC1) didn't change in 2012, unlike MIGPUMAs,
-*     so this count doesn't depend on the MIGPUMA vintage. Same persons and
+*     year x single year of age (the 2012 geography check in
+*     new_cohab_desc_checks.do; not used here). State and country codes
+*     (MIGPLAC1) didn't change in 2012, unlike MIGPUMAs, so this count
+*     doesn't depend on the MIGPUMA vintage. Same persons and
 *     filters as nc_popcells. Built once; set rebuild = 1 to rebuild.
 *       n_bst  people living with an unmarried partner, both of whom moved,
 *              from different states or countries (part of n_both)
@@ -1569,13 +1460,12 @@ if _rc | `rebuild' == 1 {
 *                 within 23 months (MOVEDIN 1-2), with unit x bedroom (0-4)
 *                 effects and a division x year second-year discount, as in
 *                 tenure_contrast.do; levels made comparable across units
-*    2b. Bartik shock and employment rate (year t)
-*    2c. In-migration: share of people `alo'-`ahi' who lived in another state
-*        or abroad a year ago (year t). A rough proxy for arrivals: moves
-*        between states inside a metro count too.
-*    2d. Panel: rents, prices and income as used in the analysis (_x: year t
+*    2b. Panel: rents, prices and income as used in the analysis (_x: year t
 *        or the mean of years t-1 and t, by rtime), and levels in t, t-1,
-*        t+1 and t+2 (_l0, _l1, _f1, _f2)
+*        t+1 and t+2 (_l0, _l1, _f1, _f2; the timing rows in
+*        new_cohab_desc_checks.do). Also the renter households behind the
+*        ACS indexes (nR_all, n2) and idx2's sampling variance (v2), which
+*        that file's large-unit and noise rows use.
 *==============================================================================
 di as txt _n "{hline 78}" _n "2. Exposures" _n "{hline 78}"
 capture confirm file "`outdir'/nc_rents`tag'.dta"
@@ -1665,45 +1555,7 @@ if _rc | `rebuild' == 1 {
     save "`outdir'/nc_rents`tag'.dta", replace
 }
 
-* 2b. Bartik shock and employment rate
-capture confirm file "`outdir'/nc_employment`tag'.dta"
-local hasemp = _rc == 0
-if `hasemp' {
-    use "`outdir'/nc_employment`tag'.dta", clear
-    * Each unit's 2006-08 industry mix
-    preserve
-        keep if inrange(year, 2006, 2008)
-        collapse (sum) emp, by(metro indg)
-        bysort metro: egen double tot = total(emp)
-        gen double sh = emp / tot
-        keep metro indg sh
-        tempfile shares
-        save `shares'
-    restore
-    * Leave-one-out national employment by industry, log change since 2006-08
-    bysort year indg: egen double natE = total(emp)
-    gen double lnL = ln(natE - emp)
-    bysort metro indg: egen double lnL0 = mean(cond(inrange(year, 2006, 2008), lnL, .))
-    merge m:1 metro indg using `shares', keep(master match) nogen
-    replace sh = 0 if sh == .
-    gen double part = sh * (lnL - lnL0)
-    collapse (sum) bartik = part (mean) emprate, by(metro year)
-    label var bartik  "Bartik: predicted log employment change since 2006-08 (leave-one-out)"
-    label var emprate "Share of 25-44 year olds with wage income in the past 12 months"
-    tempfile bk
-    save `bk'
-}
-
-* 2c. In-migration
-use "`outdir'/nc_popcells`tag'.dta", clear
-collapse (sum) pop n_inmig, by(metro year)
-gen double inmig = n_inmig / pop
-keep metro year inmig
-label var inmig "Share of `alo'-`ahi' year olds who lived in another state or abroad a year ago"
-tempfile im
-save `im'
-
-* 2d. Unit x year panel, 2003-2025, so leads and lags line up across gaps
+* 2b. Unit x year panel, 2003-2025, so leads and lags line up across gaps
 use `mlist', clear
 expand 23
 bysort metro: gen int year = 2002 + _n
@@ -1749,8 +1601,6 @@ local inclab "median wage income of `alo'-`ahi' year olds with wages"
 if "`incmeas'" == "lnI" local inclab "median total personal income of `alo'-`ahi' year olds"
 capture confirm file "`outdir'/nc_zori`tag'.dta"
 if !_rc merge 1:1 metro year using "`outdir'/nc_zori`tag'.dta", keep(master match) nogen
-if `hasemp' merge 1:1 metro year using `bk', keep(master match) nogen
-merge 1:1 metro year using `im', keep(master match) nogen
 local zvars
 foreach zn of local zori_names {
     capture confirm variable `zn'
@@ -1795,34 +1645,14 @@ local rrest : list rlist - mainrent
 local rlist `mainrent' `rrest'
 if `mainonly' local rlist `mainrent'
 
-* Large units (spec6-spec9): units that have the main rent measure, with at
-* least bigmin renter households behind it, in every year the measure
-* covers. A fixed set, so each unit is in or out for all years. With ZORI as
-* the main measure, the ACS count behind lnR_all stands in for size.
-local cntvar nR_all
-local bigmin `bigmin_all'
-if "`mainrent'" == "idx2" {
-    local cntvar n2
-    local bigmin `bigmin_mkt'
-}
-quietly {
-    bysort year: egen byte _yr = max(`mainrent' < .)
-    gen byte _ok = `mainrent' < . & `cntvar' >= `bigmin' & `cntvar' < . if _yr
-    bysort metro: egen byte bigunit = min(_ok)
-    replace bigunit = 0 if bigunit == .
-    drop _yr _ok
-}
-label var bigunit "Large unit: `mainrent' present, with `cntvar' >= `bigmin', in every year"
 label var v2 "Sampling variance of idx2 (year t)"
-local ctlvars inmig
-if `hasemp' local ctlvars bartik emprate inmig
-di as txt "Rent measures with data: `rlist'. Main: `mainrent'. Local demand controls: `ctlvars'."
-keep metro year *_x *_l0 *_l1 *_f1 *_f2 `ctlvars' bigunit v2
+di as txt "Rent measures with data: `rlist'. Main: `mainrent'."
+keep metro year *_x *_l0 *_l1 *_f1 *_f2 nR_all n2 v2
 local svars
 foreach v in `rlist' lnp `ivl' {
     local svars `svars' `v'_x
 }
-summarize `svars' `ctlvars'
+summarize `svars'
 save "`outdir'/ncd_exposures`tag'.dta", replace
 
 *==============================================================================
@@ -1842,7 +1672,6 @@ local m_nc 0
 local m_nu 0
 local m_y0 .
 local m_y1 .
-local bigsh = .
 quietly {
     use "`outdir'/nc_popcells`tag'.dta", clear
     capture confirm file "`outdir'/nc_plcells`tag'.dta"
@@ -1855,32 +1684,10 @@ quietly {
         gen double n_mar = .
         gen double n_sin = .
     }
-    capture confirm file "`outdir'/nc_stcells`tag'.dta"
-    local hasstc = _rc == 0
-    if `hasstc' {
-        merge 1:1 metro year age using "`outdir'/nc_stcells`tag'.dta", keepusing(n_bst) ///
-            keep(master match) nogen
-    }
-    else gen double n_bst = .
     _agegrp "`agecuts'"
     keep if agegrp < .
-    collapse (sum) pop n_single n_one n_both n_amb n_new_r n_new_o n_mar n_sin n_bst nobs, ///
+    collapse (sum) pop n_single n_one n_both n_amb n_new_r n_new_o n_mar n_sin nobs, ///
         by(metro year agegrp)
-    replace n_bst = . if !`hasstc'
-    * Outcomes whose definition doesn't depend on MIGPUMAs (2012 geography
-    * check), against a denominator that doesn't either: singles, people in
-    * couples where one partner moved in, and people in couples who both moved,
-    * from anywhere
-    gen double atr_u   = n_single + n_one + n_both + n_amb
-    gen double hu_all  = 1000 * (n_one + n_both + n_amb) / atr_u
-    gen double hu_one  = 1000 * n_one / atr_u
-    gen double hu_bany = 1000 * (n_both + n_amb) / atr_u
-    gen double hu_bst  = 1000 * n_bst / atr_u
-    label var atr_u   "Weighted singles, plus people in couples where one or both moved (any origin)"
-    label var hu_all  "Per 1,000 (atr_u): one partner moved in, or both moved from anywhere"
-    label var hu_one  "Per 1,000 (atr_u): one partner moved in"
-    label var hu_bany "Per 1,000 (atr_u): both moved, from anywhere"
-    label var hu_bst  "Per 1,000 (atr_u): both moved, from different states or countries"
     gen double n_new   = n_one + n_both
     gen double atrisk  = n_single + n_new
     gen double h_one   = 1000 * n_one   / atrisk
@@ -1911,7 +1718,7 @@ quietly {
 
     * The main rent measure and prices, under short names
     gen double rent  = `mainrent'_x               // log rent, year t or mean of t-1 and t (rtime)
-    gen double price = lnp_x                      // log FHFA price index, same timing (spec1)
+    gen double price = lnp_x                      // log FHFA price index, same timing (alt<j>p)
     label var rent  "Log rent (`mainrent'), `rtlab'"
     label var price "Log FHFA house price index, `rtlab'"
 
@@ -1919,22 +1726,14 @@ quietly {
     * metro#agegrp#vint is one effect for each unit x age group x MIGPUMA vintage,
     * division#year#agegrp one for each division x year x age group.
     *   fe_main  the main specification
-    *   fe_natl  national year x age effects instead of division x year x age (spec2)
-    *   fe_alt   the other choice of MIGPUMA-vintage effects (spec3)
     *   fe_unit  the unit effects alone, no time effects (main7)
     if `vintfe' {
         local fe_main metro#agegrp#vint division#year#agegrp
-        local fe_natl metro#agegrp#vint year#agegrp
-        local fe_alt  metro#agegrp division#year#agegrp
         local fe_unit metro#agegrp#vint
-        local alt_lab "Without"
     }
     else {
         local fe_main metro#agegrp division#year#agegrp
-        local fe_natl metro#agegrp year#agegrp
-        local fe_alt  metro#agegrp#vint division#year#agegrp
         local fe_unit metro#agegrp
-        local alt_lab "With"
     }
     local fevl "unit x age x MIGPUMA vintage"
     if !`vintfe' local fevl "unit x age"
@@ -1944,6 +1743,31 @@ quietly {
     egen long g_ma  = group(metro agegrp)
     egen long g_dya = group(division year agegrp)
     quietly xtset g_ma year
+
+    * fdmain-year differences (main3-main6, and the income and checks rows
+    * in differences): changes in rent and the outcomes, their weights, and
+    * the unit x age effects for differences that span 2012 (with vintfe = 1)
+    quietly {
+        gen byte   span_m  = `vintfe' & year >= 2012 & year - `fdmain' < 2012
+        egen long  gj_m    = group(g_ma) if span_m
+        replace    gj_m    = 0 if gj_m == .
+        gen double wd_m    = 1 / (1 / atrisk + 1 / L`fdmain'.atrisk)
+        gen double drent   = rent   - L`fdmain'.rent
+        gen double dh_new  = h_new  - L`fdmain'.h_new
+        gen double dh_both = h_both - L`fdmain'.h_both
+    }
+    label var gj_m    "Unit x age effect for `fdmain'-year differences spanning 2012 (0 = none)"
+    label var wd_m    "Weight for `fdmain'-year differences: 1 / (1/atrisk[t] + 1/atrisk[t-`fdmain'])"
+    label var drent   "`fdmain'-year change in log rent (`mainrent')"
+    label var dh_new  "`fdmain'-year change in h_new"
+    label var dh_both "`fdmain'-year change in h_both"
+
+    * The settings this run used, stored with the cells:
+    * new_cohab_desc_checks.do reads them from here, so it always uses the
+    * same rent measures, timing and fixed effects as these cells
+    foreach s in mainrent rlist mainonly rtime rtlab vintfe fdmain fe_main ctlout agecuts alo ahi {
+        char _dta[ncd_`s'] ``s''
+    }
     save "`outdir'/ncd_cells`tag'.dta", replace
 
     preserve
@@ -1981,21 +1805,6 @@ quietly {
             as txt "  units " as res `nu'
     }
 
-    * Large units (spec6-spec9)
-    quietly summarize atrisk if rent < .
-    local atot = r(sum)
-    quietly summarize atrisk if rent < . & bigunit
-    local abig = r(sum)
-    tempvar tgb
-    quietly egen byte `tgb' = tag(metro) if bigunit & rent < .
-    quietly count if `tgb' == 1
-    local nbig = r(N)
-    drop `tgb'
-    local bigsh = 100 * `abig' / `atot'
-    noisily di as txt _n "Large units (spec6-spec9): " as res `nbig' as txt " units with `cntvar' >= `bigmin' in"
-    noisily di as txt "every year of `mainrent', holding " as res %4.1f 100 * `abig' / `atot' as txt ///
-        "% of the people at risk in the cells with `mainrent'"
-
     tempname H
     postfile `H' str12 id str12 sec str10 dep str10 rent str60 spec str14 coef byte key ///
         double(b se p) long(N G) double(ymean ptest xsd) int(ylo yhi) ///
@@ -2030,23 +1839,13 @@ quietly {
     * percentage points more rent growth (differences). Not an effect of rent.
     * The regressions are written out below as plain reghdfe commands, then
     * saved to the results file with _fp (nothing new is estimated there).
-    * main1-main6 are also rows alt11, alt13, grow1k1, grow1k1t, grow1k3 and
-    * grow1k3t (k = fdmain) of the results file, when fdk includes fdmain.
+    * main1 and main2 are also rows alt11 and alt13 of the results file;
+    * main3-main6 are rows grow1k1, grow1k1t, grow1k3 and grow1k3t (k =
+    * fdmain) of ncd_checks (new_cohab_desc_checks.do), when its fdk
+    * includes fdmain.
+    * The fdmain-year differences (drent, dh_new, dh_both, weights wd_m,
+    * effects gj_m) are built above, before the cells are saved.
     *------------------------------------------------------------------------------
-    quietly {
-        gen byte   span_m  = `vintfe' & year >= 2012 & year - `fdmain' < 2012
-        egen long  gj_m    = group(g_ma) if span_m
-        replace    gj_m    = 0 if gj_m == .
-        gen double wd_m    = 1 / (1 / atrisk + 1 / L`fdmain'.atrisk)
-        gen double drent   = rent   - L`fdmain'.rent
-        gen double dh_new  = h_new  - L`fdmain'.h_new
-        gen double dh_both = h_both - L`fdmain'.h_both
-    }
-    label var gj_m    "Unit x age effect for `fdmain'-year differences spanning 2012 (0 = none)"
-    label var wd_m    "Weight for `fdmain'-year differences: 1 / (1/atrisk[t] + 1/atrisk[t-`fdmain'])"
-    label var drent   "`fdmain'-year change in log rent (`mainrent')"
-    label var dh_new  "`fdmain'-year change in h_new"
-    label var dh_both "`fdmain'-year change in h_both"
     `sh' di as txt _n "Main results. Rent: `mainrent', `rtlab'; no price control."
     `sh' di as txt "Levels: FE `fe_main'. Differences: `fdmain' years, FE g_dya (division x year x age)"
     `sh' di as txt "and gj_m (differences spanning 2012); + g_ma (unit x age) for trends."
@@ -2100,11 +1899,8 @@ quietly {
     `sh' di as txt "main6 + trends, main8 h_new without time effects"
     `sh' estimates table main3 main4 main5 main6 main8, keep(drent) b(%9.3f) se(%9.3f) p(%5.3f) ///
         stats(N N_clust)
-    local inf : list fdmain in fdk
-    if `inf' {
-        `sh' di as txt "(Results rows alt11, alt13, grow1`fdmain'1, grow1`fdmain'1t, grow1`fdmain'3 and"
-        `sh' di as txt "grow1`fdmain'3t are main1-main6 again, next to the other rent measures.)"
-    }
+    `sh' di as txt "(Results rows alt11 and alt13 are main1 and main2 again, next to the other rent"
+    `sh' di as txt "measures.)"
 
     * Save main1-main8 to the results file, with elasticities and the rent
     * variation each one uses. Bookkeeping only: the same regressions as above,
@@ -2158,362 +1954,6 @@ quietly {
         }
         `sh' _fp h_new `r'_x price if `r'_x < . & price < ., h(`H') id(alt`j'p) sec(altrent) ///
             absorb(`fe_main') w(atrisk) rent(`r') xsd spec("Levels: h_new, + price control")
-    }
-
-    *------------------------------------------------------------------------------
-    * CONTROLLING FOR COVERAGE IN ALTERNATIVE RENT MEASURES: cov rows (sec
-    * coverage)
-    * The measures cover different years and units, so the alt rows can differ
-    * just because their samples do. These rows run each pair of measures on the
-    * cells both cover, so what is left is the difference between the measures
-    * themselves. cov<a><b><m><i>: the pair of measures a < b (positions in
-    * rlist), the measure used, m (a or b), and outcome i in dout. Pairs with
-    * lnZ are metros in lnZ's outcome years; lnR_all with idx2 is every unit in
-    * idx2's outcome years.
-    *------------------------------------------------------------------------------
-    local dout h_new h_one h_both
-    local nr : word count `rlist'
-    if `nr' < 2 noisily di as txt _n "Coverage rows skipped: they need two rent measures (mainonly = `mainonly')."
-    else {
-        `sh' di as txt _n "Controlling for coverage: pairs of rent measures on the cells both cover"
-        forvalues a = 1/`=`nr'-1' {
-            forvalues b = `=`a'+1'/`nr' {
-                local ra : word `a' of `rlist'
-                local rb : word `b' of `rlist'
-                capture drop csample
-                quietly gen byte csample = `ra'_x < . & `rb'_x < .
-                quietly count if csample
-                if r(N) == 0 {
-                    `sh' di as txt "  `ra' and `rb': no common cells"
-                    continue
-                }
-                `sh' di as txt _n "  `ra' and `rb' (" as res r(N) as txt " cells)"
-                foreach m in `a' `b' {
-                    local rm : word `m' of `rlist'
-                    local i 0
-                    foreach y of local dout {
-                        local ++i
-                        `sh' _fp `y' `rm'_x if csample, h(`H') id(cov`a'`b'`m'`i') sec(coverage) ///
-                            absorb(`fe_main') w(atrisk) rent(`rm') xsd ///
-                            spec("Cells with `ra' and `rb', levels: `y'")
-                    }
-                }
-            }
-        }
-        capture drop csample
-    }
-
-    *------------------------------------------------------------------------------
-    * RENT GROWTH: grow rows (sec growth)
-    * k-year differences for every rent measure and every k in fdk, as in
-    * main3-main6: does faster rent growth go with faster growth in move-ins,
-    * or do the levels only reflect slow trends? grow<j><k><i>: measure j,
-    * length k, outcome i in dout; a t at the end adds unit x age effects
-    * (trends). The elasticity divides b by the mean level of the outcome.
-    *------------------------------------------------------------------------------
-    `sh' di as txt _n "Rent growth: k-year differences (outcomes: `dout'; lengths: `fdk')"
-    foreach k of local fdk {
-        foreach v in span_k gj_k wd_k {
-            capture drop `v'
-        }
-        quietly gen byte span_k = `vintfe' & year >= 2012 & year - `k' < 2012
-        quietly egen long gj_k = group(g_ma) if span_k
-        quietly replace gj_k = 0 if gj_k == .
-        quietly gen double wd_k = 1 / (1 / atrisk + 1 / L`k'.atrisk)
-        foreach y of local dout {
-            capture drop d_`y'
-            quietly gen double d_`y' = `y' - L`k'.`y'
-        }
-        local j 0
-        foreach r of local rlist {
-            local ++j
-            capture drop dR
-            quietly gen double dR = `r'_x - L`k'.`r'_x
-            `sh' di as txt _n "  `r', `k'-year differences"
-            local i 0
-            foreach y of local dout {
-                local ++i
-                local sf d_`y' < . & dR < . & wd_k < .
-                `sh' _fp d_`y' dR if `sf', h(`H') id(grow`j'`k'`i') sec(growth) dep(`y') ymvar(`y') ///
-                    absorb(g_dya gj_k) w(wd_k) rent(`r') xsd spec("`k'-year differences: `y'")
-                `sh' _fp d_`y' dR if `sf', h(`H') id(grow`j'`k'`i't) sec(growth) dep(`y') ymvar(`y') ///
-                    absorb(g_dya gj_k g_ma) w(wd_k) rent(`r') xsd ///
-                    spec("`k'-year differences: `y', + unit x age trends")
-            }
-        }
-    }
-    foreach v in span_k gj_k wd_k dR {
-        capture drop `v'
-    }
-    foreach y of local dout {
-        capture drop d_`y'
-    }
-
-    *------------------------------------------------------------------------------
-    * TIMING OF RENT: time rows (sec timing; main rent measure, levels,
-    * fe_main). Move-ins are measured over the past 12 months, so which year's
-    * rent lines up with them? One sample: cells with rent in t-1, t, t+1 and
-    * t+2.
-    *   time0  the main timing (rtime), as main1, on this sample
-    *   time1  rent in t only;  time2  rent in t-1 only
-    *   time3  t and t-1 together, and the sum of their coefficients
-    *   time4  + rent in t+1 and t+2 (ptest: joint p-value of the two leads).
-    *          Future rents shouldn't predict this year's move-ins; if they do,
-    *          the pattern looks more like a lasting local boom.
-    *------------------------------------------------------------------------------
-    local r `mainrent'
-    gen byte tsample = `r'_l0 < . & `r'_l1 < . & `r'_f1 < . & `r'_f2 < .
-    `sh' di as txt _n "Timing of rent (`r')"
-    foreach y of local ctlout {
-        `sh' _fp `y' `r'_x if tsample, h(`H') id(time0) sec(timing) absorb(`fe_main') w(atrisk) ///
-            rent(`r') spec("`y': timing sample, `rtlab'")
-        `sh' _fp `y' `r'_l0 if tsample, h(`H') id(time1) sec(timing) absorb(`fe_main') w(atrisk) ///
-            rent(`r') spec("`y': rent in t only")
-        `sh' _fp `y' `r'_l1 if tsample, h(`H') id(time2) sec(timing) absorb(`fe_main') w(atrisk) ///
-            rent(`r') spec("`y': rent in t-1 only")
-        `sh' _fp `y' `r'_l0 `r'_l1 if tsample, h(`H') id(time3) sec(timing) absorb(`fe_main') ///
-            w(atrisk) rent(`r') spec("`y': rent in t and t-1 together")
-        if "`fp_ok'" == "1" {
-            `sh' _lc `r'_l0 + `r'_l1, h(`H') id(time3) sec(timing) dep(`y') rent(`r') coef(sum) ///
-                ym(`fp_ym') spec("`y': sum of the t and t-1 coefficients")
-        }
-        `sh' _fp `y' `r'_l0 `r'_l1 `r'_f1 `r'_f2 if tsample, h(`H') id(time4) sec(timing) ///
-            absorb(`fe_main') w(atrisk) rent(`r') test(`r'_f1 `r'_f2) ///
-            spec("`y': + rent in t+1 and t+2")
-    }
-
-    *------------------------------------------------------------------------------
-    * SPECIFICATION CHECKS: spec rows (sec spec)
-    * main1 (h_new, main rent measure, levels) with one modelling choice changed
-    * at a time, to show how much the estimate depends on each:
-    *   spec0  cells with prices, no price control (spec1's cells)
-    *   spec1  + price control (new_cohab.do's A1 specification)
-    *   spec2  national year x age effects instead of division x year x age
-    *   spec3  the other choice of MIGPUMA-vintage effects
-    *   spec4  unweighted
-    *   spec5  metros only
-    * Large units only (bigunit, built in section 2d): a fixed set of units that
-    * have the main rent measure, with at least bigmin renter households behind
-    * it, in every year, so each unit is in or out for all years. Their rent
-    * measure is less noisy, so if b is much larger here, noise is pulling the
-    * main estimates toward zero, or large metros respond more (the noise rows
-    * below separate the two for idx2). Compare with main1, main2, main3, main5:
-    *   spec6  h_new, levels             spec7  h_both, levels
-    *   spec8  h_new, fdmain-year diffs  spec9  h_both, fdmain-year diffs
-    *------------------------------------------------------------------------------
-    gen byte psample = rent < . & price < .
-    `sh' di as txt _n "Specification checks of main1"
-    `sh' _fp h_new rent if psample, h(`H') id(spec0) sec(spec) absorb(`fe_main') w(atrisk) ///
-        rent(`mainrent') xsd spec("Cells with prices, no price control (spec1's cells)")
-    `sh' _fp h_new rent price if psample, h(`H') id(spec1) sec(spec) absorb(`fe_main') w(atrisk) ///
-        rent(`mainrent') xsd spec("+ price control (A1's specification)")
-    `sh' _fp h_new rent if rent < ., h(`H') id(spec2) sec(spec) absorb(`fe_natl') w(atrisk) ///
-        rent(`mainrent') xsd spec("National year x age FE instead of division")
-    `sh' _fp h_new rent if rent < ., h(`H') id(spec3) sec(spec) absorb(`fe_alt') w(atrisk) ///
-        rent(`mainrent') xsd spec("`alt_lab' MIGPUMA-vintage FE")
-    `sh' _fp h_new rent if rent < ., h(`H') id(spec4) sec(spec) absorb(`fe_main') ///
-        rent(`mainrent') xsd spec("Unweighted")
-    `sh' _fp h_new rent if rent < . & !rem, h(`H') id(spec5) sec(spec) absorb(`fe_main') w(atrisk) ///
-        rent(`mainrent') xsd spec("Metros only (no state remainders)")
-    `sh' di as txt _n "Large units only (`cntvar' >= `bigmin' in every year)"
-    `sh' _fp h_new rent if rent < . & bigunit, h(`H') id(spec6) sec(spec) absorb(`fe_main') ///
-        w(atrisk) rent(`mainrent') xsd spec("Large units: h_new, levels (main1)")
-    `sh' _fp h_both rent if rent < . & bigunit, h(`H') id(spec7) sec(spec) absorb(`fe_main') ///
-        w(atrisk) rent(`mainrent') xsd spec("Large units: h_both, levels (main2)")
-    `sh' _fp dh_new drent if `dsf' & bigunit, h(`H') id(spec8) sec(spec) dep(h_new) ymvar(h_new) ///
-        absorb(g_dya gj_m) w(wd_m) rent(`mainrent') xsd ///
-        spec("Large units: h_new, `fdmain'-year differences (main3)")
-    `sh' _fp dh_both drent if `dsb' & bigunit, h(`H') id(spec9) sec(spec) dep(h_both) ///
-        ymvar(h_both) absorb(g_dya gj_m) w(wd_m) rent(`mainrent') xsd ///
-        spec("Large units: h_both, `fdmain'-year differences (main5)")
-
-    *------------------------------------------------------------------------------
-    * 2012 GEOGRAPHY CHECK: vin rows (sec vintage)
-    * In 2012 the ACS moved to 2010-based MIGPUMAs. Couples who both moved
-    * count as new (h_both) only if they came from different places; from the
-    * same MIGPUMA they are left out as an existing couple relocating. Redrawing
-    * the MIGPUMAs moves couples across that line, so h_both and h_new can jump
-    * in 2012, by different amounts in different units. The vintage effects
-    * absorb those jumps, but also each unit's change in rent from before 2012
-    * to after. These rows run each outcome with and without them: outcomes
-    * whose definition depends on MIGPUMAs (1-2) and outcomes whose definition
-    * doesn't (3-6, per 1,000 of atr_u, a denominator that doesn't either).
-    *   1 h_new    all new cohabitations
-    *   2 h_both   both moved, from different places
-    *   3 hu_all   one partner moved in, or both moved from anywhere (the
-    *              counterpart of h_new; includes existing couples relocating)
-    *   4 hu_one   one partner moved in
-    *   5 hu_bany  both moved, from anywhere (the counterpart of h_both;
-    *              includes existing couples relocating)
-    *   6 hu_bst   both moved, from different states or countries (nc_stcells,
-    *              section 1d)
-    * vinL<i>w, vinL<i>o: levels with and without unit x age x vintage effects
-    * vinF<i>w, vinF<i>o: fdmain-year differences with and without unit x age
-    *                     effects for differences spanning 2012
-    * Weights: atrisk for 1-2, atr_u for 3-6 (and their difference weights).
-    * If 3-6 barely move without the 2012 effects while 1-2 jump, the jump is
-    * the 2012 reclassification, and the effects should stay. If 3-6 jump too,
-    * the effects remove real variation.
-    *------------------------------------------------------------------------------
-    local fe_w metro#agegrp#vint division#year#agegrp
-    local fe_o metro#agegrp division#year#agegrp
-    foreach v in span_w gj_w wd_u dv {
-        capture drop `v'
-    }
-    gen byte span_w = year >= 2012 & year - `fdmain' < 2012
-    egen long gj_w = group(g_ma) if span_w
-    replace gj_w = 0 if gj_w == .
-    gen double wd_u = 1 / (1 / atr_u + 1 / L`fdmain'.atr_u)
-    local vouts h_new h_both hu_all hu_one hu_bany hu_bst
-    `sh' di as txt _n "2012 geography check: each outcome with (w) and without (o) the 2012 effects"
-    local i 0
-    foreach y of local vouts {
-        local ++i
-        count if `y' < . & rent < .
-        if r(N) == 0 {
-            noisily di as txt "  `y' has no data: vin rows `i' skipped (hu_bst needs section 1d)."
-            continue
-        }
-        local wt  atrisk
-        local wdv wd_m
-        if substr("`y'", 1, 3) == "hu_" {
-            local wt  atr_u
-            local wdv wd_u
-        }
-        capture drop dv
-        gen double dv = `y' - L`fdmain'.`y'
-        local sl `y' < . & rent < .
-        local sf dv < . & drent < . & `wdv' < .
-        `sh' _fp `y' rent if `sl', h(`H') id(vinL`i'w) sec(vintage) absorb(`fe_w') w(`wt') ///
-            rent(`mainrent') xsd spec("`y', levels, with 2012 effects")
-        `sh' _fp `y' rent if `sl', h(`H') id(vinL`i'o) sec(vintage) absorb(`fe_o') w(`wt') ///
-            rent(`mainrent') xsd spec("`y', levels, without 2012 effects")
-        `sh' _fp dv drent if `sf', h(`H') id(vinF`i'w) sec(vintage) dep(`y') ymvar(`y') ///
-            absorb(g_dya gj_w) w(`wdv') rent(`mainrent') xsd ///
-            spec("`y', `fdmain'-year differences, with 2012 effects")
-        `sh' _fp dv drent if `sf', h(`H') id(vinF`i'o) sec(vintage) dep(`y') ymvar(`y') ///
-            absorb(g_dya) w(`wdv') rent(`mainrent') xsd ///
-            spec("`y', `fdmain'-year differences, without 2012 effects")
-    }
-    drop span_w gj_w wd_u dv
-
-    *------------------------------------------------------------------------------
-    * NOISE IN idx2: noise rows (sec noise)
-    * How much of the rent variation each regression uses is ACS sampling noise,
-    * and how much that pulls b toward zero. idx2 is the only measure with a
-    * stored sampling variance (v2, the variance of each unit-year's index), so
-    * these rows use idx2, on the same cells as its alt and grow rows.
-    * The noise is simulated: noisereps draws of independent normal errors with
-    * variance v2 for every unit-year, timed like idx2_x (year t, or averaged
-    * over t-1 and t with rtime = avg),
-    * differenced like the grow rows, and residualized on the same fixed
-    * effects, weights and sample as the regression. Then
-    *   reliability = 1 - (residual noise variance) / (residual variance of idx2)
-    * is the share of the rent variation the regression uses that is signal,
-    * and b / reliability is b corrected for the attenuation (its SE scaled the
-    * same way, ignoring uncertainty in the reliability). Only sampling noise is
-    * counted, so if there is other measurement error, the corrected b still
-    * understates.
-    * Rows (outcome i: 1 h_new, 3 h_both, numbered as in the alt and grow rows):
-    *   noiseL<i>   levels (as alt<j><i>, j = idx2's position in rlist)
-    *   noiseF<i>   fdmain-year differences (as grow<j><fdmain><i>)
-    *   noiseF<i>t  fdmain-year differences, + unit x age trends
-    * Each id has three rows: coef b (as estimated), reliab, and b_corr.
-    *------------------------------------------------------------------------------
-    local pidx : list posof "idx2" in rlist
-    if `pidx' == 0 noisily di as txt _n "Noise rows skipped: they need idx2."
-    else {
-        `sh' di as txt _n "Noise in idx2: reliability and attenuation-corrected b (`noisereps' draws)"
-        * Simulated noise in idx2_x for every unit-year
-        preserve
-            use metro year v2 using "`outdir'/ncd_exposures`tag'.dta", clear
-            quietly xtset metro year
-            set seed 20261125
-            forvalues r = 1/`noisereps' {
-                quietly gen double _e = rnormal() * sqrt(v2) if v2 < .
-                if "`rtime'" == "avg" quietly gen double ns`r' = (_e + L._e) / 2
-                else quietly gen double ns`r' = _e
-                drop _e
-            }
-            keep metro year ns*
-            tempfile nsim
-            quietly save `nsim'
-        restore
-        quietly merge m:1 metro year using `nsim', keep(master match) nogen
-        quietly xtset g_ma year
-
-        * Levels
-        `sh' _noise h_new idx2_x if idx2_x < ., nvar(ns) reps(`noisereps') absorb(`fe_main') ///
-            w(atrisk) h(`H') id(noiseL1) spec("Levels: h_new (alt`pidx'1)")
-        `sh' _noise h_both idx2_x if idx2_x < ., nvar(ns) reps(`noisereps') absorb(`fe_main') ///
-            w(atrisk) h(`H') id(noiseL3) spec("Levels: h_both (alt`pidx'3)")
-
-        * fdmain-year differences
-        foreach v in span_k gj_k wd_k dR d_h_new d_h_both {
-            capture drop `v'
-        }
-        quietly gen byte span_k = `vintfe' & year >= 2012 & year - `fdmain' < 2012
-        quietly egen long gj_k = group(g_ma) if span_k
-        quietly replace gj_k = 0 if gj_k == .
-        quietly gen double wd_k = 1 / (1 / atrisk + 1 / L`fdmain'.atrisk)
-        quietly gen double dR = idx2_x - L`fdmain'.idx2_x
-        forvalues r = 1/`noisereps' {
-            quietly gen double dns`r' = ns`r' - L`fdmain'.ns`r'
-        }
-        foreach y in h_new h_both {
-            quietly gen double d_`y' = `y' - L`fdmain'.`y'
-            local i = cond("`y'" == "h_new", 1, 3)
-            local sf d_`y' < . & dR < . & wd_k < .
-            `sh' _noise d_`y' dR if `sf', nvar(dns) reps(`noisereps') absorb(g_dya gj_k) w(wd_k) ///
-                h(`H') id(noiseF`i') dep(`y') ymvar(`y') ///
-                spec("`fdmain'-year differences: `y' (grow`pidx'`fdmain'`i')")
-            `sh' _noise d_`y' dR if `sf', nvar(dns) reps(`noisereps') absorb(g_dya gj_k g_ma) ///
-                w(wd_k) h(`H') id(noiseF`i't) dep(`y') ymvar(`y') ///
-                spec("`fdmain'-year differences: `y', + trends (grow`pidx'`fdmain'`i't)")
-        }
-        drop ns* dns* span_k gj_k wd_k dR d_h_new d_h_both
-    }
-
-    *------------------------------------------------------------------------------
-    * RESULTS BY AGE GROUP: age rows (sec age)
-    * main1 within each age group: the association could differ by life stage.
-    *------------------------------------------------------------------------------
-    `sh' di as txt _n "Results by age group (main1 within each age group)"
-    local nag = `nac' - 1
-    forvalues i = 1/`nag' {
-        local lo : word `i' of `agecuts'
-        local hi : word `=`i'+1' of `agecuts'
-        local hi = `hi' - 1
-        `sh' _fp h_new rent if rent < . & agegrp == `lo', h(`H') id(age`lo') sec(age) absorb(`fe_main') ///
-            w(atrisk) rent(`mainrent') xsd spec("Ages `lo'-`hi'")
-    }
-
-    *------------------------------------------------------------------------------
-    * LOCAL DEMAND CONTROLS: dem rows (sec demand)
-    * Labor demand and in-migration (year t) added to main1 and main2, one at a
-    * time and together. Robustness only: a smaller b with the controls means
-    * part of the rent association moves with booming local economies or
-    * inflows of people, which describes high-rent years rather than biasing
-    * anything here. All dem rows use one sample (ctlsample).
-    *   dem0  control sample, no controls; dem1, dem2, ... one control each;
-    *   the last row all of them
-    *------------------------------------------------------------------------------
-    gen byte ctlsample = rent < .
-    foreach c of local ctlvars {
-        quietly replace ctlsample = 0 if `c' == .
-    }
-    `sh' di as txt _n "Local demand controls (`ctlvars')"
-    foreach y of local ctlout {
-        `sh' _fp `y' rent if ctlsample, h(`H') id(dem0) sec(demand) absorb(`fe_main') w(atrisk) ///
-            rent(`mainrent') spec("`y': control sample, no controls")
-        local kk 1
-        foreach c of local ctlvars {
-            `sh' _fp `y' rent `c' if ctlsample, h(`H') id(dem`kk') sec(demand) absorb(`fe_main') ///
-                w(atrisk) rent(`mainrent') spec("`y': + `c'")
-            local ++kk
-        }
-        `sh' _fp `y' rent `ctlvars' if ctlsample, h(`H') id(dem`kk') sec(demand) absorb(`fe_main') ///
-            w(atrisk) rent(`mainrent') spec("`y': + `ctlvars'")
     }
 
     *------------------------------------------------------------------------------
@@ -2603,7 +2043,7 @@ quietly {
     * main one first, then those in cmprents):
     *   movL<j>  levels: fe_main, weights pop
     *   movF<j>  fdmain-year differences: division x year x age effects and the
-    *            2012 effects, as in the grow rows; weights 1 / (1/pop[t] +
+    *            2012 effects, as in main3-main6; weights 1 / (1/pop[t] +
     *            1/pop[t-fdmain])
     * Rows 1-4: each move's elasticity; 2d-4d: each other move minus new
     * couples; p: new couples minus the mean of the other three. pb_mar includes
@@ -2678,9 +2118,6 @@ noisily di as txt _n "{hline 78}" _n "4. Summary" _n "{hline 78}"
 foreach g of local allgroups {
     local s_`g' : list posof "`g'" in sgroups
 }
-local dlast : word count `ctlvars'
-local ++dlast
-local altl = lower("`alt_lab'")
 local others : list rlist - mainrent
 if "`others'" == "" local others "none"
 if `mainonly' local others "none (mainonly = 1)"
@@ -2697,7 +2134,7 @@ quietly {
     label var xsd    "SD of the rent regressor left after the fixed effects and other regressors"
     label var ylo    "First outcome year in the sample"
     label var yhi    "Last outcome year in the sample"
-    label var sec    "Group: main altrent coverage growth timing spec vintage noise age demand income moves"
+    label var sec    "Group: main altrent income moves"
     format b se ymean %9.3f
     format p ptest el mde_el xsd %6.3f
     save "`outdir'/ncd_results`tag'.dta", replace
@@ -2717,7 +2154,7 @@ quietly {
 
     *--------------------------------------------------------------------------
     * Headline table: key rows from across the groups (rows that weren't run,
-    * e.g. noise rows without idx2, are left out)
+    * e.g. income rows without income data, are left out)
     *--------------------------------------------------------------------------
     preserve
         gen int   row    = .
@@ -2752,10 +2189,6 @@ quietly {
     noi di as txt "    el = b / mean of the outcome, an elasticity."
     noi di as txt "  Both moved (h_both): both partners moved, from different places. One partner"
     noi di as txt "    moved in (h_one): one moved into the other's home."
-    noi di as txt "  Noise-corrected: b / reliability, the share of idx2's rent variation that"
-    noi di as txt "    isn't ACS sampling noise (p as for b)."
-    noi di as txt "  Timing: the t+1 and t+2 row shows only the joint p-value of the two leads; a"
-    noi di as txt "    large p means future rent doesn't predict this year's move-ins."
     noi di as txt "  Income held fixed: the rent coefficient with log `inclab'"
     noi di as txt "    in the regression, i.e. rent rising relative to income."
     noi di as txt "  Moves: b and el are differences in elasticities. New couples minus other"
@@ -2764,6 +2197,8 @@ quietly {
         noi di as txt "  More: list groups in showgroups (`allgroups'),"
         noi di as txt "    or set display to full."
     }
+    noi di as txt "  Robustness checks (coverage, growth, timing, spec, vintage, noise, age,"
+    noi di as txt "    demand): run new_cohab_desc_checks.do after this file."
 
     *--------------------------------------------------------------------------
     * Each group's full table, for the groups shown
@@ -2786,81 +2221,6 @@ quietly {
         noi di as txt "control. Measure 1 is `mainrent'."
         noi list id rent spec b se p el mde_el xsd N G ylo yhi if sec == "altrent" & key, noobs ///
             abbreviate(8) sepby(rent)
-    }
-    count if sec == "coverage"
-    local ncov = r(N)
-    if `ncov' > 0 & `s_coverage' {
-        noi di as txt _n "Controlling for coverage in alternative rent measures: each pair of measures"
-        noi di as txt "on the cells both cover (cov<pair><measure used><outcome>)"
-        gen str5 pr = substr(id, 1, 5)
-        noi list id rent spec b se p el mde_el xsd N G ylo yhi if sec == "coverage" & key, noobs ///
-            abbreviate(8) sepby(pr)
-        drop pr
-    }
-    if `ncov' == 0 & `s_coverage' {
-        noi di as txt _n "Controlling for coverage: no rows (they need two rent measures)."
-    }
-    if `s_growth' {
-        noi di as txt _n "Rent growth: grow<measure><years><outcome>; t = + unit x age trends"
-        noi list id rent spec b se p el mde_el xsd N G ylo yhi if sec == "growth" & key, noobs ///
-            abbreviate(8) sepby(rent)
-    }
-    if `s_timing' {
-        noi di as txt _n "Timing of rent (`mainrent'; ptest in time4: joint p-value of the leads)"
-        noi list id dep spec coef b se p ptest N if sec == "timing", noobs abbreviate(8) ///
-            sepby(dep id)
-    }
-    if `s_spec' {
-        noi di as txt _n "Specification checks of main1 (spec1 also shows the price coefficient)."
-        noi di as txt "spec6-spec9: large units only, to compare with main1, main2, main3 and main5"
-        noi di as txt "(" as res `nbig' as txt " units with `cntvar' >= `bigmin' in every year, holding " ///
-            as res %4.1f `bigsh' as txt "% of the people at risk)"
-        noi list id spec coef b se p el mde_el xsd N G if sec == "spec", noobs abbreviate(8) ///
-            sepby(id)
-    }
-    count if sec == "vintage"
-    if r(N) > 0 & `s_vintage' {
-        noi di as txt _n "2012 geography check: b with (w) and without (o) the 2012 MIGPUMA effects"
-        noi di as txt "(main rent measure: `mainrent'). Rows 1-2 depend on MIGPUMAs; rows 3-6 don't."
-        noi di as txt "diff = b without minus b with. vinL: levels; vinF: `fdmain'-year changes."
-        preserve
-            keep if sec == "vintage" & key
-            gen str1 form = substr(id, 4, 1)
-            gen str1 fe   = substr(id, -1, 1)
-            gen byte row  = real(substr(id, 5, 1))
-            keep row form fe dep b se
-            reshape wide b se, i(row form) j(fe) string
-            gen double diff = bo - bw
-            gen str44 outcome = ""
-            replace outcome = "1 All new cohabitations"                 if row == 1
-            replace outcome = "2 Both moved, from different places"      if row == 2
-            replace outcome = "3 One moved in, or both moved (any)"      if row == 3
-            replace outcome = "4 One partner moved in"                   if row == 4
-            replace outcome = "5 Both moved, from anywhere"              if row == 5
-            replace outcome = "6 Both moved, from different states"      if row == 6
-            gen str14 change = cond(form == "L", "levels", "`fdmain'-yr changes")
-            rename (bw sew bo seo) (b_with se_with b_without se_without)
-            gsort -form row
-            format b_with se_with b_without se_without diff %8.2f
-            noi list change outcome b_with se_with b_without se_without diff, noobs ///
-                abbreviate(10) sepby(change)
-        restore
-    }
-    count if sec == "noise"
-    if r(N) > 0 & `s_noise' {
-        noi di as txt _n "Noise in idx2: b as estimated, the reliability of the rent variation it uses"
-        noi di as txt "(1 - the share that is sampling noise), and b / reliability. xsd: SD of the"
-        noi di as txt "rent variation used. Only sampling noise is counted, so b_corr may still understate."
-        noi list id dep spec coef b se p xsd N if sec == "noise", noobs abbreviate(8) sepby(id)
-    }
-    if `s_age' {
-        noi di as txt _n "Results by age group (main1 within each age group)"
-        noi list id spec b se p el mde_el xsd N G if sec == "age" & key, noobs abbreviate(8) ///
-            separator(0)
-    }
-    if `s_demand' {
-        noi di as txt _n "Local demand controls (robustness only)"
-        noi list id dep spec coef b se p N if sec == "demand", noobs abbreviate(8) sepby(dep id)
     }
     count if sec == "income"
     if r(N) > 0 & `s_income' {
@@ -2892,50 +2252,6 @@ quietly {
     if `s_altrent' {
         noi di as txt "  Alternative rent measures: does the result depend on how rent is measured,"
         noi di as txt "    and which kind of new couple drives it?"
-    }
-    local nrs : word count `rlist'
-    if `nrs' > 1 & `s_coverage' {
-        noi di as txt "  Controlling for coverage: the same comparison on the cells both measures"
-        noi di as txt "    cover. An idx2 slope well above lnR_all's or lnZ's there would suggest"
-        noi di as txt "    that idx2's recent-mover sample, not rents, drives part of its slope."
-        noi di as txt "    lnR_all lags market rents, so a smaller lnR_all slope says less."
-    }
-    if `s_growth' {
-        noi di as txt "  Rent growth: close to the levels means the association isn't just slow"
-        noi di as txt "    co-trends. 1-year differences of the ACS indexes are attenuated by"
-        noi di as txt "    sampling noise; read the longer differences (and lnZ, if run)."
-    }
-    if `s_timing' {
-        noi di as txt "  Timing of rent: time1 vs time2 shows whether move-ins line up with this"
-        noi di as txt "    year's or last year's rent. Leads that predict move-ins (time4, small"
-        noi di as txt "    ptest) point to lasting local booms more than a response to rent."
-    }
-    if `s_spec' {
-        noi di as txt "  Specification checks: spec1 vs spec0 is what the price control does on the"
-        noi di as txt "    same cells; a large swing in any row needs that choice defended."
-        noi di as txt "  Large units (spec6-spec9): if b is much larger than in main1-main5, noise in"
-        noi di as txt "    the rent measure is pulling the main estimates toward zero, or large metros"
-        noi di as txt "    respond more."
-    }
-    if `s_vintage' {
-        noi di as txt "  2012 geography check: if rows 3-6 barely move without the 2012 effects while"
-        noi di as txt "    rows 1-2 jump, the jump is the 2012 MIGPUMA reclassification and the effects"
-        noi di as txt "    should stay. If rows 3-6 jump too, the effects remove real variation in rent"
-        noi di as txt "    from before 2012 to after. Rows 3 and 5 include existing couples who"
-        noi di as txt "    relocated together, so their elasticities are diluted; compare b with b"
-        noi di as txt "    within a row, not across rows."
-    }
-    if `s_noise' {
-        noi di as txt "  Noise in idx2: a reliability near 1 means little attenuation, and b_corr is"
-        noi di as txt "    b without it."
-    }
-    if `s_age' {
-        noi di as txt "  Results by age group: whether the association differs by life stage."
-    }
-    if `s_demand' {
-        noi di as txt "  Local demand controls: if b falls, part of the rent association moves with"
-        noi di as txt "    observed demand. For this question that describes what high-rent years"
-        noi di as txt "    are like."
     }
     if `s_income' {
         noi di as txt "  Rent relative to income: incL1 and incF1 hold income fixed. A rent"
