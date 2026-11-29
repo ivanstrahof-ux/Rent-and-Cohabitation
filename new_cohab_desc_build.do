@@ -40,12 +40,15 @@
 *      1c. Income by unit and year (the income rows)
 *      1d. Couples who both moved from different states (the 2012 geography
 *          check in new_cohab_desc_checks.do)
+*      1e. New cohabitations whose movers all moved within the state (the
+*          same-state rows)
 *   2a. ACS rent indexes (lnR_all, idx2)
 *
 * Writes to outdir. Also built by new_cohab.do, so either file builds them
 * once: nc_cpuma_msa, nc_msa_titles, nc_metros, nc_metro_division,
 * nc_popcells, nc_hhmovedin, nc_employment, nc_rents. Built only here:
-* nc_plcells, nc_income, nc_stcells. Rebuilt every run: nc_fhfa, nc_zori.
+* nc_plcells, nc_income, nc_stcells, nc_sscells. Rebuilt every run: nc_fhfa,
+* nc_zori.
 * (new_cohab.do also builds nc_persons, the stayers for its section B, in
 * its person pass; nothing here uses them.) Names end in 0010, or 0010r with
 * remainders.
@@ -947,6 +950,57 @@ if _rc | `rebuild' == 1 {
     label var n_bst "Weighted people in couples who both moved, from different states or countries"
     compress
     save "`outdir'/nc_stcells`tag'.dta", replace
+}
+
+*------------------------------------------------------------------------------
+* 1e. New cohabitations whose movers all moved within the state, by unit x
+*     year x single year of age (new_cohab_desc.do's same-state rows). A
+*     same-state mover lived elsewhere in the same state a year ago
+*     (MIGRATE1D 20-29); movers from another state or from abroad are left
+*     out. Same persons, filters and definitions as nc_popcells, so these are
+*     parts of n_one and n_both. Built once; set rebuild = 1 to rebuild.
+*       n_one_ss   people in new couples where one partner moved in, from
+*                  within the state
+*       n_both_ss  people in new couples where both moved, from different
+*                  places, both from within the state
+*------------------------------------------------------------------------------
+capture confirm file "`outdir'/nc_sscells`tag'.dta"
+if _rc | `rebuild' == 1 {
+    di as txt _n "1e. New cohabitations with only same-state movers"
+    tempfile ssc
+    local k 0
+    foreach f of local pextracts {
+        local ++k
+        di as txt "Reading `f' (" c(current_time) ")"
+        use year perwt gq age marst sploc cpuma0010 migrate1d migrate1d_sp migplac1 ///
+            migpuma1 migplac1_sp migpuma1_sp if inrange(year, `firstyear', `lastyear') ///
+            & inlist(gq, 1, 2, 5) & inrange(age, `alo', `ahi') using "`f'", clear
+        if `use2020' == 0 drop if year == 2020
+        merge m:1 cpuma0010 using "`outdir'/nc_metros`tag'.dta", keepusing(metro) ///
+            keep(match) nogen
+        drop if metro == .
+        quietly {
+            * New couples, as in the person pass (section 1)
+            gen byte cohab    = sploc > 0 & marst > 2
+            gen byte moved    = migrate1d    != 10
+            gen byte moved_sp = migrate1d_sp != 10
+            gen byte dorig    = migplac1 != migplac1_sp | migpuma1 != migpuma1_sp
+            gen byte one_in   = cohab & (moved + moved_sp == 1)
+            gen byte both_in  = cohab & moved & moved_sp & dorig
+            * Moved within the state: the person (ins), the partner (ins_sp)
+            gen byte ins      = inrange(migrate1d, 20, 29)
+            gen byte ins_sp   = inrange(migrate1d_sp, 20, 29)
+            gen double w_one_ss  = perwt * (one_in & ((moved & ins) | (moved_sp & ins_sp)))
+            gen double w_both_ss = perwt * (both_in & ins & ins_sp)
+            collapse (sum) n_one_ss = w_one_ss n_both_ss = w_both_ss, by(metro year age)
+        }
+        if `k' > 1 append using `ssc'
+        save `ssc', replace
+    }
+    label var n_one_ss  "Weighted people in new couples where one partner moved in, from within the state"
+    label var n_both_ss "Weighted people in new couples where both moved from different places in the state"
+    compress
+    save "`outdir'/nc_sscells`tag'.dta", replace
 }
 
 *==============================================================================

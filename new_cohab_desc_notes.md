@@ -89,7 +89,12 @@ new_cohab.do" part of its header.
    median personal income (wage or total income, `incmeas`) held fixed, so
    the rent coefficient is rent rising faster than income.
 
-8. **Robustness checks are in `new_cohab_desc_checks.do`**, run after
+8. **Same-state movers** (the ss rows): main1-main10 again, counting only
+   new couples whose movers all moved within the state, to see whether the
+   rent association comes from local moves rather than moves from other
+   states or abroad.
+
+9. **Robustness checks are in `new_cohab_desc_checks.do`**, run after
    `new_cohab_desc.do`: coverage of the rent measures, rent growth over each
    length in its `fdk`, timing of rent (rent in t, in t-1, both, and leads),
    specification checks (prices, national effects, vintage effects,
