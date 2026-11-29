@@ -19,6 +19,8 @@
 *   h_one    one partner moved in, the other stayed
 *   h_both   both moved, from different places (state or MIGPUMA)
 *   h_new_r, h_new_o  new cohabitants in rented and in owned homes
+*   hs_new, hs_one, hs_both  h_new, h_one and h_both counting only new couples
+*            whose movers all moved within the state (the same-state rows)
 *
 * Specification. One observation is a unit (metro or state remainder) x year
 * x age group cell. Weighted by people at risk and clustered by unit unless
@@ -72,7 +74,7 @@
 * Sections
 *   0-2a. Input files (new_cohab_desc_build.do)
 *   2b. Exposures: a unit x year panel of rents, prices, ZORI and income
-*   3. Analysis, in four groups of results. Each group's name is the sec
+*   3. Analysis, in five groups of results. Each group's name is the sec
 *      variable in ncd_results, and its row ids start with the prefix shown:
 *        main      Main results (main1-main10), written out as plain reghdfe
 *                  commands
@@ -80,6 +82,8 @@
 *                  the cells it covers (alt)
 *        income    Rent relative to income (incL levels, incF differences)
 *        moves     Comparison with other moves (movL levels, movF differences)
+*        samestate Same-state movers: main1-main10 counting only movers from
+*                  within the state (ss)
 *      Each group's comment block in section 3 says what its id digits
 *      mean. main's regressions are saved with the helper _post, the others
 *      run with _fp, or _stack for moves.
@@ -475,7 +479,7 @@ end
 *==============================================================================
 * 0-2a. Input files: new_cohab_desc_build.do
 *    The crosswalk, units, divisions, prices and ZORI (section 0), the person
-*    pass and its cells (1-1d) and the ACS rent indexes (2a), built from the
+*    pass and its cells (1-1e) and the ACS rent indexes (2a), built from the
 *    raw extracts and saved in outdir. Each is built once and reused (prices
 *    and ZORI every run); rebuild = 1 rebuilds them. Included, not run, so it
 *    uses the settings above.
@@ -622,10 +626,20 @@ quietly {
         gen double n_mar = .
         gen double n_sin = .
     }
+    capture confirm file "`outdir'/nc_sscells`tag'.dta"
+    local hasssc = _rc == 0
+    if `hasssc' {
+        merge 1:1 metro year age using "`outdir'/nc_sscells`tag'.dta", ///
+            keepusing(n_one_ss n_both_ss) keep(master match) nogen
+    }
+    else {
+        gen double n_one_ss  = .
+        gen double n_both_ss = .
+    }
     _agegrp "`agecuts'"
     keep if agegrp < .
-    collapse (sum) pop n_single n_one n_both n_amb n_new_r n_new_o n_mar n_sin nobs, ///
-        by(metro year agegrp)
+    collapse (sum) pop n_single n_one n_both n_amb n_new_r n_new_o n_mar n_sin n_one_ss ///
+        n_both_ss nobs, by(metro year agegrp)
     gen double n_new   = n_one + n_both
     gen double atrisk  = n_single + n_new
     gen double h_one   = 1000 * n_one   / atrisk
@@ -648,6 +662,16 @@ quietly {
     label var pb_amb  "Per 1,000 people: cohabiting couples who both moved from the same place"
     label var pb_mar  "Per 1,000 people: married couples who both moved from the same place"
     label var pb_sin  "Per 1,000 people: singles from another state or abroad"
+    * Same-state movers only (the same-state rows): new couples whose movers all
+    * moved within the state, per 1,000 at risk, so each is part of h_one,
+    * h_both or h_new
+    gen double n_new_ss = n_one_ss + n_both_ss
+    gen double hs_one   = 1000 * n_one_ss  / atrisk if `hasssc'
+    gen double hs_both  = 1000 * n_both_ss / atrisk if `hasssc'
+    gen double hs_new   = 1000 * n_new_ss  / atrisk if `hasssc'
+    label var hs_one  "Per 1,000 at risk: one partner moved in, from within the state"
+    label var hs_both "Per 1,000 at risk: both moved, from different places within the state"
+    label var hs_new  "Per 1,000 at risk: hs_one + hs_both (only same-state movers)"
     merge m:1 metro using "`outdir'/nc_metro_division`tag'.dta", keepusing(division) ///
         keep(match) nogen
     merge m:1 metro year using "`outdir'/ncd_exposures`tag'.dta", keep(master match) nogen
@@ -680,9 +704,10 @@ quietly {
     egen long g_dya = group(division year agegrp)
     quietly xtset g_ma year
 
-    * fdmain-year differences (main3-main6, and the income and checks rows
-    * in differences): changes in rent and the outcomes, their weights, and
-    * the unit x age effects for differences that span 2012 (with vintfe = 1)
+    * fdmain-year differences (main3-main6, and the income, same-state and
+    * checks rows in differences): changes in rent and the outcomes, their
+    * weights, and the unit x age effects for differences that span 2012 (with
+    * vintfe = 1)
     quietly {
         gen byte   span_m  = `vintfe' & year >= 2012 & year - `fdmain' < 2012
         egen long  gj_m    = group(g_ma) if span_m
@@ -691,12 +716,16 @@ quietly {
         gen double drent   = rent   - L`fdmain'.rent
         gen double dh_new  = h_new  - L`fdmain'.h_new
         gen double dh_both = h_both - L`fdmain'.h_both
+        gen double dhs_new  = hs_new  - L`fdmain'.hs_new
+        gen double dhs_both = hs_both - L`fdmain'.hs_both
     }
     label var gj_m    "Unit x age effect for `fdmain'-year differences spanning 2012 (0 = none)"
     label var wd_m    "Weight for `fdmain'-year differences: 1 / (1/atrisk[t] + 1/atrisk[t-`fdmain'])"
     label var drent   "`fdmain'-year change in log rent (`mainrent')"
     label var dh_new  "`fdmain'-year change in h_new"
     label var dh_both "`fdmain'-year change in h_both"
+    label var dhs_new  "`fdmain'-year change in hs_new"
+    label var dhs_both "`fdmain'-year change in hs_both"
 
     * The settings this run used, stored with the cells:
     * new_cohab_desc_checks.do reads them from here, so it always uses the
@@ -1027,6 +1056,65 @@ quietly {
             restore
         }
     }
+
+    *------------------------------------------------------------------------------
+    * SAME-STATE MOVERS: ss rows (sec samestate)
+    *
+    * Do the main results come from local moves? main1-main10 again, with the
+    * outcomes counting only new couples whose movers all moved within the
+    * state (they lived elsewhere in the same state a year ago); couples with a
+    * partner from another state or from abroad are left out. Long-distance
+    * moves follow jobs and family more than local rents, so a rent association
+    * that is about the cost of housing should show at least as strongly among
+    * same-state movers. Same denominators (people at risk), so each outcome is
+    * part of the main one (new_cohab_desc_build.do, section 1e):
+    *   hs_new   hs_one + hs_both (part of h_new)
+    *   hs_one   one partner moved in, from within the state (part of h_one)
+    *   hs_both  both moved, from different places, both from within the
+    *            state (part of h_both)
+    * ss1-ss10 are main1-main10 with these outcomes: the same fixed effects,
+    * weights and SEs (change them together). ss11 is hs_one in levels, as
+    * alt12 is for h_one. The outcomes are smaller than the main ones, so
+    * compare elasticities (el), not b.
+    *------------------------------------------------------------------------------
+    local doss 0
+    capture confirm variable hs_new
+    if !_rc {
+        quietly count if hs_new < . & rent < .
+        if r(N) > 0 local doss 1
+    }
+    if !`doss' {
+        noisily di as txt _n "Same-state rows skipped: they need nc_sscells (new_cohab_desc_build.do,"
+        noisily di as txt "section 1e)."
+    }
+    else {
+        `sh' di as txt _n "Same-state movers: main1-main10 counting only movers from within the state"
+        local ps h(`H') sec(samestate) rent(`mainrent') xsd     // options shared by every ss row
+        local pn dep(hs_new) ymvar(hs_new)
+        local pb dep(hs_both) ymvar(hs_both)
+        `sh' _fp hs_new rent, `ps' id(ss1) absorb(`fe_main') w(atrisk) ///
+            spec("hs_new, levels")
+        `sh' _fp hs_both rent, `ps' id(ss2) absorb(`fe_main') w(atrisk) ///
+            spec("hs_both, levels")
+        `sh' _fp dhs_new drent, `ps' `pn' id(ss3) absorb(g_dya gj_m) w(wd_m) ///
+            spec("hs_new, `fdmain'-year differences")
+        `sh' _fp dhs_new drent, `ps' `pn' id(ss4) absorb(g_dya gj_m g_ma) w(wd_m) ///
+            spec("hs_new, `fdmain'-year differences, + unit x age trends")
+        `sh' _fp dhs_both drent, `ps' `pb' id(ss5) absorb(g_dya gj_m) w(wd_m) ///
+            spec("hs_both, `fdmain'-year differences")
+        `sh' _fp dhs_both drent, `ps' `pb' id(ss6) absorb(g_dya gj_m g_ma) w(wd_m) ///
+            spec("hs_both, `fdmain'-year differences, + unit x age trends")
+        `sh' _fp hs_new rent, `ps' id(ss7) absorb(`fe_unit') w(atrisk) vce(cluster metro year) ///
+            spec("hs_new, levels, no time effects")
+        `sh' _fp dhs_new drent, `ps' `pn' id(ss8) absorb(g_ma gj_m) w(wd_m) ///
+            vce(cluster metro year) spec("hs_new, `fdmain'-year differences, no time effects")
+        `sh' _fp hs_new rent, `ps' id(ss9) absorb(`fe_main' g_ma#c.year) w(atrisk) ///
+            spec("hs_new, levels, + unit x age trends")
+        `sh' _fp hs_both rent, `ps' id(ss10) absorb(`fe_main' g_ma#c.year) w(atrisk) ///
+            spec("hs_both, levels, + unit x age trends")
+        `sh' _fp hs_one rent, `ps' id(ss11) absorb(`fe_main') w(atrisk) ///
+            spec("hs_one, levels")
+    }
     postclose `H'
 }   // end of section 3's quietly block
 
@@ -1053,7 +1141,7 @@ quietly {
     label var xsd    "SD of the rent regressor left after the fixed effects and other regressors"
     label var ylo    "First outcome year in the sample"
     label var yhi    "Last outcome year in the sample"
-    label var sec    "Group: main altrent income moves"
+    label var sec    "Group: main altrent income moves samestate"
     format b se ymean %9.3f
     format p ptest el mde_el xsd %6.3f
     save "`outdir'/ncd_results`tag'.dta", replace
@@ -1084,6 +1172,9 @@ quietly {
 		_hl `++k' main7, grp(Main) lab("All new, levels, no time effects")
         _hl `++k' alt14, grp(Main) lab("New couples in a rented home, levels")
 		_hl `++k' alt15, grp(Main) lab("New couples in an owned home, levels")
+        _hl `++k' ss1, grp(Same st) lab("All new, same-state movers only, levels")
+        _hl `++k' ss11, grp(Same st) lab("One moved in, same-state movers only, levels")
+        _hl `++k' ss2, grp(Same st) lab("Both moved, same-state movers only, levels")
         _hl `++k' incL1, grp(Income) dep(h_new) lab("All new, levels, income held fixed")
 		_hl `++k' incL1, grp(Income) dep(h_one) lab("One moved, levels, income held fixed")
 		_hl `++k' incL1, grp(Income) dep(h_both) lab("Both moved, levels, income held fixed")
@@ -1106,6 +1197,8 @@ quietly {
     noi di as txt "    el = b / mean of the outcome, an elasticity."
     noi di as txt "  Both moved (h_both): both partners moved, from different places. One partner"
     noi di as txt "    moved in (h_one): one moved into the other's home."
+    noi di as txt "  Same st: the Main outcomes counting only new couples whose movers all moved"
+    noi di as txt "    within the state. Their means are smaller, so compare el with the Main rows."
     noi di as txt "  Income held fixed: the rent coefficient with log `inclab'"
     noi di as txt "    in the regression, i.e. rent rising relative to income."
     noi di as txt "  Moves: b and el are differences in elasticities. New couples minus other"
@@ -1141,6 +1234,30 @@ quietly {
         noi di as txt "levels; movF: `fdmain'-year differences. N counts the four stacked outcomes."
         noi list id rent spec b se p N G if sec == "moves", noobs abbreviate(8) separator(8)
     }
+    count if sec == "samestate"
+    if r(N) > 0 {
+        noi di as txt _n "Same-state movers: main1-main10 (ss1-ss10) and alt12 (ss11) counting only new"
+        noi di as txt "couples whose movers all moved within the state. all: every mover (the main row);"
+        noi di as txt "ss: same-state movers only. el = b / mean; share = ss mean / all mean."
+        preserve
+            keep if key & (sec == "samestate" | sec == "main" | id == "alt12")
+            gen byte n = real(substr(id, 3, .)) if sec == "samestate"
+            replace n  = real(substr(id, 5, .)) if sec == "main"
+            replace n  = 11 if id == "alt12"
+            gen str3 g = cond(sec == "samestate", "ss", "all")
+            keep n g spec b se p el ymean
+            reshape wide spec b se p el ymean, i(n) j(g) string
+            keep if specss != ""
+            gen double share = ymeanss / ymeanall
+            gen str4 id = "ss" + string(n)
+            rename specss spec
+            sort n
+            format ball seall bss sess %8.2f
+            format elall elss pss share %6.3f
+            noi list id spec ball seall elall bss sess pss elss share, noobs abbreviate(8) ///
+                separator(0)
+        restore
+    }
 
     *--------------------------------------------------------------------------
     * How to read the full tables
@@ -1162,6 +1279,11 @@ quietly {
     noi di as txt "  Comparison with other moves: the p rows are the headline. A positive p row"
     noi di as txt "    says new couples rise with rent faster than other moves, so high-rent"
     noi di as txt "    years aren't just high-mobility years for everyone."
+    noi di as txt "  Same-state movers: elss close to elall means local and long-distance moves"
+    noi di as txt "    into a new couple rise with rent alike. elss above elall puts the"
+    noi di as txt "    association in local moves, where local rent should matter most; below,"
+    noi di as txt "    in moves from other states, which follow jobs more than rents. share is"
+    noi di as txt "    the part of each outcome that same-state movers make up."
     noi di as txt "  ncd_cells`tag'.dta holds every variable used here, so any row can be rerun"
     noi di as txt "    by hand with its reghdfe line (main1-main10 are written out in section 3;"
     noi di as txt "    for the others see _fp in the Programs section)."
