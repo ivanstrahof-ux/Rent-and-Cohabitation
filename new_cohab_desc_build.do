@@ -493,7 +493,7 @@ save `stmap'
 * 0d. FHFA house prices: the annual CBSA index for metros (as in
 *     tenure_contrast.do; FHFA uses 2023 CBSA codes, three metros have other
 *     2013 codes), and the State Nonmetropolitan Areas index for remainders.
-*     Here prices enter only the price-control rows (alt<j>p; spec1 in
+*     Here prices enter only the price-control rows (spec0-spec1 in
 *     new_cohab_desc_checks.do).
 *------------------------------------------------------------------------------
 * Rebuilt every run (quick), so adding hpi_rem needs no rebuild

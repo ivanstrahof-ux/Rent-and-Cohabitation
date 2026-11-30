@@ -10,8 +10,7 @@ new_cohab.do" part of its header.
 1. **No house-price control in the main specification.** Holding prices
    fixed keeps only the rent movement that prices don't share, which strips
    out the demand-driven reasons for rent rising. The price control is a
-   check: `alt<j>p` in `new_cohab_desc.do`, and `spec1` in
-   `new_cohab_desc_checks.do` (with `mainrent = idx2`, `spec1` is
+   check: `spec1` in `new_cohab_desc_checks.do` (with `mainrent = idx2`, `spec1` is
    `new_cohab.do`'s A1).
 
 2. **Main results: rent in t, t-1 and t-2 along a fixed-effects ladder**
@@ -42,9 +41,16 @@ new_cohab.do" part of its header.
    the first outcome year (2006 with `lnR_all`). `rtime` doesn't apply to the
    main results.
 
-   **Single-rent regressions** (every other group). One rent regressor (year
-   t or the mean of t-1 and t, by `rtime`):
-   - *Levels* (the alternative rent measures, ssa1-ssa2):
+   **New couples by tenure** (the alt rows, `alt<j><r|o><r>`): the same
+   specification and ladder for new cohabitants in a rented home (`h_new_r`)
+   and in an owned home (`h_new_o`), with every rent measure j (only the
+   main one with `mainonly = 1`), each on its own ladder sample. For the main
+   measure those are the main results' cells, so the two split h_new by
+   tenure.
+
+   **Single-rent regressions** (every other group but the alt rows). One
+   rent regressor (year t or the mean of t-1 and t, by `rtime`):
+   - *Levels* (ssa1-ssa2, and ssa11 for h_one):
 
      ```
      h[u,t,a] = b lnR[u,t] + FE(unit x age [x MIGPUMA vintage])

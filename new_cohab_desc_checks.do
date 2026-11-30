@@ -169,7 +169,7 @@ end
 * (one line printed, one row per regressor in the results file).
 * Used for every row here but the noise rows (_noise).
 *
-*     _fp y x1 [x2 ...] [if], h(handle) id(alt11) sec(altrent) absorb(<FE>) ///
+*     _fp y x1 [x2 ...] [if], h(handle) id(spec0) sec(spec) absorb(<FE>) ///
 *         spec("description") [w(wt) rent(lnR_all) dep(h_new) ymvar(h_new) ///
 *         xsd test(vars) vce(cluster metro year)]
 *
@@ -566,8 +566,8 @@ quietly {
     *------------------------------------------------------------------------------
     * CONTROLLING FOR COVERAGE IN ALTERNATIVE RENT MEASURES: cov rows (sec
     * coverage)
-    * The measures cover different years and units, so the alt rows can differ
-    * just because their samples do. These rows run each pair of measures on the
+    * The measures cover different years and units, so results with different
+    * measures can differ just because their samples do. These rows run each pair of measures on the
     * cells both cover, so what is left is the difference between the measures
     * themselves. cov<a><b><m><i>: the pair of measures a < b (positions in
     * rlist), the measure used, m (a or b), and outcome i in dout. Pairs with
@@ -805,7 +805,7 @@ quietly {
     * How much of the rent variation each regression uses is ACS sampling noise,
     * and how much that pulls b toward zero. idx2 is the only measure with a
     * stored sampling variance (v2, the variance of each unit-year's index), so
-    * these rows use idx2, on the same cells as its alt and grow rows.
+    * these rows use idx2, on all the cells it covers (as the grow rows).
     * The noise is simulated: noisereps draws of independent normal errors with
     * variance v2 for every unit-year, timed like idx2_x (year t, or averaged
     * over t-1 and t with rtime = avg),
@@ -817,8 +817,9 @@ quietly {
     * same way, ignoring uncertainty in the reliability). Only sampling noise is
     * counted, so if there is other measurement error, the corrected b still
     * understates.
-    * Rows (outcome i: 1 h_new, 3 h_both, numbered as in the alt and grow rows):
-    *   noiseL<i>   levels (as alt<j><i>, j = idx2's position in rlist)
+    * Rows (outcome i: 1 h_new, 3 h_both, numbered as in the grow rows):
+    *   noiseL<i>   levels on idx2 alone, fe_main (as ssa1/ssa2 with
+    *               mainrent = idx2)
     *   noiseF<i>   fdmain-year differences (as grow<j><fdmain><i>)
     *   noiseF<i>t  fdmain-year differences, + unit x age trends
     * Each id has three rows: coef b (as estimated), reliab, and b_corr.
@@ -847,9 +848,9 @@ quietly {
 
         * Levels
         `sh' _noise h_new idx2_x if idx2_x < ., nvar(ns) reps(`noisereps') absorb(`fe_main') ///
-            w(atrisk) h(`H') id(noiseL1) spec("Levels: h_new (alt`pidx'1)")
+            w(atrisk) h(`H') id(noiseL1) spec("Levels: h_new on idx2 alone")
         `sh' _noise h_both idx2_x if idx2_x < ., nvar(ns) reps(`noisereps') absorb(`fe_main') ///
-            w(atrisk) h(`H') id(noiseL3) spec("Levels: h_both (alt`pidx'3)")
+            w(atrisk) h(`H') id(noiseL3) spec("Levels: h_both on idx2 alone")
 
         * fdmain-year differences
         foreach v in span_k gj_k wd_k dR d_h_new d_h_both {
