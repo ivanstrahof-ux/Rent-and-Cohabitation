@@ -35,7 +35,8 @@
 *                  5 unit x age + division x year x age
 *                Rung 5 compares a unit's high-rent years with its own low-rent
 *                years, relative to the rest of its division in the same year.
-*                Each b holds the other two years' rent fixed.
+*                Each b holds the other two years' rent fixed. The alt
+*                (tenure) and income rows use the same rents and ladder.
 *   Other groups  one rent regressor (year t or the mean of t-1 and t: rtime),
 *                in levels
 *                h[u,t,a] = b lnR[u,t] + FE(unit x age [x MIGPUMA vintage])
@@ -52,8 +53,9 @@
 * newly signed leases). lnZ: Zillow's ZORI, metros only, outcome years from
 * 2016 (needs zori_files).
 *
-* Rent timing (rtime). The main results use rent in t, t-1 and t-2 whatever
-* rtime is. Every other group uses _x, which holds rents, prices and
+* Rent timing (rtime). The main results and the alt and income rows use rent
+* in t, t-1 and t-2 (and income in t) whatever rtime is. Every other group
+* uses _x, which holds rents, prices and
 * income in year t (rtime = t or tall) or the mean of years t-1 and t
 * (rtime = avg, as in new_cohab.do). The move-in happened in the 12 months
 * before the interview, and year t's idx2 already covers leases signed in the
@@ -94,7 +96,8 @@
 *                  written out as plain reghdfe commands
 *        altrent   New couples by tenure (h_new_r, h_new_o): the main results'
 *                  specification and ladder, for every rent measure (alt)
-*        income    Rent relative to income (incL levels, incF differences)
+*        income    Rent relative to income: the main results' specification
+*                  and ladder with log income in year t added (inc)
 *        moves     Comparison with other moves (movL levels, movF differences)
 *        samestate Same-state movers: the single-rent levels, differences,
 *                  no-time-effects and trend regressions counting only movers
@@ -158,9 +161,10 @@ local mainonly   1                   // 1 = the main rent measure only: no other
 local rtime      t                   // rent timing (prices and income follow it): t = year t, on
                                      //   the cells the mean of t-1 and t uses; tall = year t, every
                                      //   cell with rent in t (adds 2006 and 2021); avg = mean of
-                                     //   t-1 and t (as before). Every group but the main results,
-                                     //   which always use rent in t, t-1 and t-2
-local incmeas    lnW                 // income rows: lnW (median INCWAGE of 18-44 year olds with
+                                     //   t-1 and t (as before). Every group but the main results
+                                     //   and the alt and income rows, which always use rent in
+                                     //   t, t-1 and t-2
+local incmeas    lnW                 // income rows (year t): lnW (median INCWAGE of 18-44 year olds with
                                      //   wages) or lnI (median INCTOT, total personal income)
 local vintfe     0                   // 1 = unit x age x MIGPUMA-vintage FE (and their counterpart
                                      //   in differences) outside the main results; the main
@@ -279,15 +283,19 @@ end
 * (unit x age and division x year x age effects) would drop as singletons,
 * repeated until none are left. Every rung then runs on the same cells, so
 * the coefficients change along the ladder only because the fixed effects
-* do. Keeps the sort order (and so the xtset panel).
-*     _lsamp newvar, rent(lnR_all)
+* do. need() lists other regressors that must be there too (log income in
+* the income rows). Keeps the sort order (and so the xtset panel).
+*     _lsamp newvar, rent(lnR_all) [need(linc)]
 capture program drop _lsamp
 program define _lsamp, sortpreserve
-    syntax newvarname, RENT(string)
+    syntax newvarname, RENT(string) [NEED(varlist numeric)]
     tempvar n1 n2
     quietly {
         gen byte `varlist' = `rent'_l0 < . & `rent'_l1 < . & `rent'_l2 < . & h_new < . ///
             & h_one < . & h_both < . & h_new_r < . & h_new_o < . & atrisk > 0 & atrisk < .
+        foreach v of local need {
+            replace `varlist' = 0 if `v' >= .
+        }
         local nsing 1
         while `nsing' > 0 {
             bysort metro agegrp: egen long `n1' = total(`varlist')
@@ -538,10 +546,12 @@ program define _hl
     quietly replace result = "`lab'" if `m'
 end
 
-* _ltab: list one group of ladder rows (main, altrent) in section 4, one line
-* per regression: b, se, p and el on rent in t (_t), t-1 (_t1) and t-2
-* (_t2), then N, clusters and outcome years, in the order the rows were run.
-* The rung is the id's last digit. Needs el in the data.
+* _ltab: list one group of ladder rows (main, altrent, income) in section 4,
+* one line per regression: b, se, p and el on rent in t (_t), t-1 (_t1) and
+* t-2 (_t2), then b, se and p on any other regressor (e.g. _linc), N,
+* clusters and outcome years, in the order the rows were run. The rung is the
+* id's last digit; the rent measure is shown when it varies. Needs el in the
+* data.
 *     _ltab main
 capture program drop _ltab
 program define _ltab
@@ -554,16 +564,35 @@ program define _ltab
             gen long seq = _n
             bysort id: egen long first = min(seq)
             keep id dep rent coef b se p el N G ylo yhi first
-            * coef rent_t, rent_t1, rent_t2 (main) or alt_t, alt_t1, alt_t2 (alt)
-            replace coef = substr(coef, strpos(coef, "_"), .)
-            reshape wide b se p el, i(id) j(coef) string
+            * Column suffix: _t, _t1, _t2 for the rents (rent_t... in main and
+            * income, alt_t... in alt), _<name> for any other regressor
+            gen str15 cs = "_" + coef
+            replace cs = regexs(0) if regexm(coef, "_t[12]?$")
+            local others
+            levelsof cs if !inlist(cs, "_t", "_t1", "_t2"), local(cl) clean
+            drop coef
+            reshape wide b se p el, i(id) j(cs) string
+            foreach c of local cl {
+                drop el`c'
+                format b`c' se`c' %8.2f
+                format p`c' %6.3f
+                local others `others' b`c' se`c' p`c'
+            }
             gen byte rung = real(substr(id, -1, 1))
             sort first
             format b_t se_t b_t1 se_t1 b_t2 se_t2 %8.2f
             format p_t el_t p_t1 el_t1 p_t2 el_t2 %6.3f
+            format id dep rent %-8s
+            format N %7.0fc
+            format G ylo yhi %4.0f
+            format rung %4.0f
+            local rv
+            levelsof rent, local(rl)
+            local nrl : word count `rl'
+            if `nrl' > 1 local rv rent
         }
-        noisily list id dep rent rung b_t se_t p_t el_t b_t1 se_t1 p_t1 el_t1 b_t2 se_t2 ///
-            p_t2 el_t2 N G ylo yhi, noobs abbreviate(8) sepby(rent dep)
+        noisily list id dep `rv' rung b_t se_t p_t el_t b_t1 se_t1 p_t1 el_t1 b_t2 se_t2 ///
+            p_t2 el_t2 `others' N G ylo yhi, noobs abbreviate(8) sepby(`rv' dep)
     restore
 end
 
@@ -790,9 +819,9 @@ quietly {
     _lsamp lsample, rent(`mainrent')
     label var lsample "Main results' cells: rent in t, t-1 and t-2, no rung-5 singletons"
 
-    * The fixed-effects ladder of the main results and the alt rows, written
-    * the way reghdfe's absorb() reads them: lad<r> is rung r's fixed effects,
-    * ladlab<r> its label. No MIGPUMA vintage effects in any rung, whatever
+    * The fixed-effects ladder of the main results and the alt and income rows,
+    * written the way reghdfe's absorb() reads them: lad<r> is rung r's fixed
+    * effects, ladlab<r> its label. No MIGPUMA vintage effects in any rung, whatever
     * vintfe is.
     local lad1    agegrp
     local lad2    agegrp year
@@ -922,7 +951,8 @@ quietly {
     *          No price control.
     *   outcomes  h_new (o = 1), h_one (o = 2), h_both (o = 3)
     *   FE, rung r = 1-5 (lad<r>, defined above; no MIGPUMA vintage effects in
-    *   any rung, whatever vintfe is; the alt rows use the same ladder):
+    *   any rung, whatever vintfe is; the alt and income rows use the same
+    *   ladder):
     *     1  age group                               agegrp
     *     2  + year                                  agegrp year
     *     3  + unit                                  agegrp year metro
@@ -1016,24 +1046,28 @@ quietly {
 
     *------------------------------------------------------------------------------
     * RENT RELATIVE TO INCOME: inc rows (sec income)
-    * Does it matter whether rent rises faster than local incomes? Income is the
-    * log median of incmeas among people aged `alo'-`ahi' in the unit
-    * (new_cohab_desc_build.do, section 1c), timed like rent (rtime). With log
-    * income held fixed, the rent coefficient is the association with
-    * log(rent / income) at a given income: rent rising relative to income.
-    * Income also rises in local booms, so holding it fixed answers a narrower
-    * question than rent alone.
-    * Main rent measure, outcomes in ctlout, one sample (cells with income):
-    *   incL0  levels: rent alone, on the income cells (as ssa1, ssa11, ssa2)
-    *   incL1  levels: rent + log income
-    *   incL2  levels: log income alone
-    *   incL3  levels: log rent-to-income ratio alone
-    *   incF0-incF3  the same in fdmain-year differences (as ssa3/ssa5)
+    * Does it matter whether rent rises faster than local incomes? The main
+    * results' specification (main rent measure in t, t-1 and t-2, along the
+    * same five-rung ladder lad1-lad5) with log income in year t added. Income
+    * is the log median of incmeas among people aged `alo'-`ahi' in the unit
+    * (new_cohab_desc_build.do, section 1c), in year t whatever rtime is. With
+    * log income held fixed, each rent coefficient is the association with rent
+    * at a given income: rent rising relative to income. Income also rises in
+    * local booms, so holding it fixed answers a narrower question than rent
+    * alone.
+    *   inc<o><r>  outcome o (its position in ctlout: 1 h_new, 2 h_one, 3 h_both
+    *          by default), rung r. Four rows each, one per coefficient: coef
+    *          rent_t, rent_t1, rent_t2 (rent_t is the key row) and linc
+    *   sample   isample (_lsamp): the main results' cells that also have
+    *            income, the same cells in every rung. If income covers every
+    *            cell, these are main's cells, so inc<o><r> compares directly
+    *            with the same rung of main<o><r>.
+    *   weights  people at risk;  SEs clustered by unit
     *------------------------------------------------------------------------------
     local doinc 0
-    capture confirm variable `incmeas'_x
+    capture confirm variable `incmeas'_l0
     if !_rc {
-        quietly count if `incmeas'_x < . & rent < .
+        quietly count if `incmeas'_l0 < . & lsample
         if r(N) > 0 local doinc 1
     }
     if !`doinc' {
@@ -1041,46 +1075,24 @@ quietly {
         noisily di as txt "person extract; see new_cohab_desc_build.do, section 1c)."
     }
     else {
-        foreach v in linc lratio dinc dratio isample {
+        foreach v in linc isample {
             capture drop `v'
         }
-        quietly gen double linc   = `incmeas'_x
-        quietly gen double lratio = rent - linc
-        quietly gen double dinc   = linc - L`fdmain'.linc
-        quietly gen double dratio = drent - dinc
-        quietly gen byte isample  = rent < . & linc < .
-        label var linc   "Log `inclab', `rtlab'"
-        label var lratio "Log rent-to-income ratio (`mainrent' / `incmeas')"
-        `sh' di as txt _n "Rent relative to income (income: `inclab')"
+        quietly gen double linc = `incmeas'_l0
+        label var linc "Log `inclab', year t"
+        _lsamp isample, rent(`mainrent') need(linc)
+        local irents rent_t rent_t1 rent_t2 linc
+        `sh' di as txt _n "Rent relative to income (income: `inclab', year t): rent in t, t-1 and t-2"
+        `sh' di as txt "+ log income, along the ladder"
+        local o 0
         foreach y of local ctlout {
-            `sh' _fp `y' rent if isample, h(`H') id(incL0) sec(income) absorb(`fe_main') w(atrisk) ///
-                rent(`mainrent') xsd spec("`y', levels: rent alone (income cells)")
-            `sh' _fp `y' rent linc if isample, h(`H') id(incL1) sec(income) absorb(`fe_main') w(atrisk) ///
-                rent(`mainrent') xsd spec("`y', levels: rent + log income")
-            `sh' _fp `y' linc if isample, h(`H') id(incL2) sec(income) absorb(`fe_main') w(atrisk) ///
-                rent(`incmeas') xsd spec("`y', levels: log income alone")
-            `sh' _fp `y' lratio if isample, h(`H') id(incL3) sec(income) absorb(`fe_main') w(atrisk) ///
-                rent(`mainrent') xsd spec("`y', levels: log rent-to-income ratio")
-            * Differences: the changes ssa3-ssa6 use (dh_new, dh_both)
-            capture confirm variable d`y'
-            if _rc {
-                `sh' di as txt "  No d`y': income rows in differences are only for h_new and h_both."
-                continue
+            local ++o
+            `sh' di as txt _n "  `y'"
+            forvalues rg = 1/5 {
+                `sh' _fp `y' `irents' if isample, h(`H') id(inc`o'`rg') sec(income) ///
+                    absorb(`lad`rg'') w(atrisk) rent(`mainrent') xsd ///
+                    spec("`y' + log income: `ladlab`rg''")
             }
-            local dy d`y'
-            local dsi `dy' < . & drent < . & dinc < . & wd_m < .
-            `sh' _fp `dy' drent if `dsi', h(`H') id(incF0) sec(income) dep(`y') ymvar(`y') ///
-                absorb(g_dya gj_m) w(wd_m) rent(`mainrent') xsd ///
-                spec("`y', `fdmain'-yr differences: rent alone (income cells)")
-            `sh' _fp `dy' drent dinc if `dsi', h(`H') id(incF1) sec(income) dep(`y') ymvar(`y') ///
-                absorb(g_dya gj_m) w(wd_m) rent(`mainrent') xsd ///
-                spec("`y', `fdmain'-yr differences: rent + log income")
-            `sh' _fp `dy' dinc if `dsi', h(`H') id(incF2) sec(income) dep(`y') ymvar(`y') ///
-                absorb(g_dya gj_m) w(wd_m) rent(`incmeas') xsd ///
-                spec("`y', `fdmain'-yr differences: log income alone")
-            `sh' _fp `dy' dratio if `dsi', h(`H') id(incF3) sec(income) dep(`y') ymvar(`y') ///
-                absorb(g_dya gj_m) w(wd_m) rent(`mainrent') xsd ///
-                spec("`y', `fdmain'-yr differences: rent-to-income ratio")
         }
     }
 
@@ -1334,9 +1346,14 @@ quietly {
         _hl `++k' ss1, grp(Same st) lab("All new, same-state movers only, levels")
         _hl `++k' ss11, grp(Same st) lab("One moved in, same-state movers only, levels")
         _hl `++k' ss2, grp(Same st) lab("Both moved, same-state movers only, levels")
-        _hl `++k' incL1, grp(Income) dep(h_new) lab("All new, levels, income held fixed")
-		_hl `++k' incL1, grp(Income) dep(h_one) lab("One moved, levels, income held fixed")
-		_hl `++k' incL1, grp(Income) dep(h_both) lab("Both moved, levels, income held fixed")
+        * Income: rung 5 with log income held fixed, each rent coefficient
+        local o 0
+        foreach y of local ctlout {
+            local ++o
+            _hl `++k' inc`o'5, grp(Income) coef(rent_t)  lab("`y', income held fixed: rent in t")
+            _hl `++k' inc`o'5, grp(Income) coef(rent_t1) lab("`y', income held fixed: rent in t-1")
+            _hl `++k' inc`o'5, grp(Income) coef(rent_t2) lab("`y', income held fixed: rent in t-2")
+        }
         _hl `++k' movL1p, grp(Moves) coef(diff) lab("New couples minus other moves, levels")
         _hl `++k' movF1p, grp(Moves) coef(diff) lab("New couples minus other moves, `fdmain'-yr")
         _hl `++k' movL14d, grp(Moves) coef(diff) lab("Single arrivals minus new couples, levels")
@@ -1357,14 +1374,15 @@ quietly {
     noi di as txt "  Main: rung 5 of the ladder (unit x age and division x year x age effects),"
     noi di as txt "    with rent in t, t-1 and t-2 in one regression: each b holds the other two"
     noi di as txt "    years' rent fixed. Every rung is in the Main results table below."
-    noi di as txt "  Every other row: one rent regressor (`rtlab')."
+    noi di as txt "  Tenure and Income: the same regression and rung. Every other row: one rent"
+    noi di as txt "    regressor (`rtlab')."
     noi di as txt "  Both moved (h_both): both partners moved, from different places. One partner"
     noi di as txt "    moved in (h_one): one moved into the other's home."
     noi di as txt "  Same st: h_new, h_one and h_both counting only new couples whose movers all"
     noi di as txt "    moved within the state. Their means are smaller, so compare el, not b, with"
     noi di as txt "    the same regression counting every mover (ssa1, ssa11, ssa2)."
-    noi di as txt "  Income held fixed: the rent coefficient with log `inclab'"
-    noi di as txt "    in the regression, i.e. rent rising relative to income."
+    noi di as txt "  Income held fixed: Main's regression with log `inclab'"
+    noi di as txt "    (year t) added, i.e. rent rising relative to income."
     noi di as txt "  Moves: b and el are differences in elasticities. New couples minus other"
     noi di as txt "    moves > 0: new couples rise with rent faster than the mean of the other three."
     noi di as txt "  Robustness checks (coverage, growth, timing, spec, vintage, noise, age,"
@@ -1387,11 +1405,10 @@ quietly {
     _ltab altrent
     count if sec == "income"
     if r(N) > 0 {
-        noi di as txt _n "Rent relative to income (income: `inclab'). incL: levels; incF:"
-        noi di as txt "`fdmain'-year differences. In incL1 and incF1 the rent coefficient is rent"
-        noi di as txt "rising faster than income."
-        noi list id dep spec coef b se p el xsd N if sec == "income", noobs abbreviate(8) ///
-            sepby(dep id)
+        noi di as txt _n "Rent relative to income: the main results' specification and ladder with log"
+        noi di as txt "`inclab' in year t (_linc) added. id inc<outcome><rung>;"
+        noi di as txt "compare each row with the same rung of main<outcome><rung>."
+        _ltab income
     }
     count if sec == "moves"
     if r(N) > 0 {
@@ -1438,12 +1455,11 @@ quietly {
     noi di as txt "    and in owned homes (for the main rent measure, on the main results' cells)."
     noi di as txt "    Do those who rent move with rent differently from those who own? With"
     noi di as txt "    other rent measures: does the result depend on how rent is measured?"
-    noi di as txt "  Rent relative to income: incL1 and incF1 hold income fixed. A rent"
-    noi di as txt "    coefficient close to incL0/incF0 means rent increases aren't just income"
-    noi di as txt "    growth; larger means rent outpacing income goes with move-ins (as"
+    noi di as txt "  Rent relative to income: inc<o><r> holds income fixed. A rent coefficient"
+    noi di as txt "    close to the same rung's main<o><r> means rent increases aren't just"
+    noi di as txt "    income growth; larger means rent outpacing income goes with move-ins (as"
     noi di as txt "    cost-splitting would); smaller means high-rent years are mostly"
-    noi di as txt "    high-income years. The ratio rows (incL3, incF3) assume income enters"
-    noi di as txt "    with the same size as rent and the opposite sign."
+    noi di as txt "    high-income years. Check that N matches main's (the same cells)."
     noi di as txt "  Comparison with other moves: the p rows are the headline. A positive p row"
     noi di as txt "    says new couples rise with rent faster than other moves, so high-rent"
     noi di as txt "    years aren't just high-mobility years for everyone."
