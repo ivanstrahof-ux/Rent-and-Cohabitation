@@ -149,7 +149,9 @@ di as txt "new_cohab_desc.do ran with mainrent = `mainrent' (rent measures with 
 di as txt "rtime = `rtime', vintfe = `vintfe', fdmain = `fdmain', agecuts = `agecuts', ctlout = `ctlout'."
 
 *------------------------------------------------------------------------------
-* Programs. _agegrp, _fp, _post and _lc are the same as in new_cohab_desc.do.
+* Programs. _agegrp and _fp are the same as in new_cohab_desc.do; _post is an
+* earlier version of its _post (xsd on the first regressor only); _lc is only
+* here.
 *------------------------------------------------------------------------------
 * agegrp = lower bound of each age group in cuts (missing outside them)
 capture program drop _agegrp
