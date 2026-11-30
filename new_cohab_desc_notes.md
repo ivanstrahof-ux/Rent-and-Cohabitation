@@ -48,7 +48,8 @@ new_cohab.do" part of its header.
    measure those are the main results' cells, so the two split h_new by
    tenure.
 
-   **Single-rent regressions** (every other group but the alt rows). One
+   **Single-rent regressions** (every other group but the alt and income
+   rows). One
    rent regressor (year t or the mean of t-1 and t, by `rtime`):
    - *Levels* (ssa1-ssa2, and ssa11 for h_one):
 
@@ -120,9 +121,12 @@ new_cohab.do" part of its header.
    The p rows (new couples minus the mean of the other three) are the
    summary comparison.
 
-7. **Rent relative to income** (income rows): the main results with log
-   median personal income (wage or total income, `incmeas`) held fixed, so
-   the rent coefficient is rent rising faster than income.
+7. **Rent relative to income** (the inc rows, `inc<o><r>`): the main
+   results' specification and ladder (rent in t, t-1 and t-2, five rungs)
+   with log median personal income in year t (wage or total income,
+   `incmeas`) added, so each rent coefficient is rent rising faster than
+   income. They run on the main results' cells that have income, so each row
+   compares with the same rung of `main<o><r>`.
 
 8. **Same-state movers** (the ss rows): the single-rent regressions ssa1-ssa11
    again, counting only new couples whose movers all moved within the state,
