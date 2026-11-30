@@ -48,9 +48,8 @@ new_cohab.do" part of its header.
    measure those are the main results' cells, so the two split h_new by
    tenure.
 
-   **Single-rent regressions** (every other group but the alt and income
-   rows). One
-   rent regressor (year t or the mean of t-1 and t, by `rtime`):
+   **Single-rent regressions** (the same-state ss/ssa rows and the checks).
+   One rent regressor (year t or the mean of t-1 and t, by `rtime`):
    - *Levels* (ssa1-ssa2, and ssa11 for h_one):
 
      ```
@@ -114,12 +113,14 @@ new_cohab.do" part of its header.
    (local demand controls, in `new_cohab_desc_checks.do`), not part of the
    main specification.
 
-6. **The placebo outcomes become the comparison with other moves:** how fast
-   new couples who both moved rise with rent compared with other moves
-   (cohabiting and married couples relocating together, singles arriving
-   from another state or abroad), in levels and in fdmain-year differences.
-   The p rows (new couples minus the mean of the other three) are the
-   summary comparison.
+6. **The placebo outcomes become the comparison with other moves** (the
+   mov rows, `mov<j><o><r>`): the main results' specification and ladder
+   for three outcomes per 1,000 people aged 18-44 (weights: people): all new
+   cohabitants (`pb_new`), married couples relocating together (`pb_mar`)
+   and singles arriving from another state or abroad (`pb_sin`), each its
+   own regression, for each rent measure in `cmprents` with data. Compare
+   their elasticities: new cohabitants rising with rent faster than the
+   other two says high-rent years aren't just high-mobility years.
 
 7. **Rent relative to income** (the inc rows, `inc<o><r>`): the main
    results' specification and ladder (rent in t, t-1 and t-2, five rungs)
