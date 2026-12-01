@@ -485,8 +485,10 @@ end
 * Then a Yes/No row for each fixed effect, read from the rows' spec (the part
 * after ": ", effects joined by " + "), N, clusters, the outcome mean and the
 * outcome years. Rent coefficients (names ending in _t, _t1, _t2) are
-* labelled "Log rent, year t" etc.; linc "Log income, year t".
-*     _rtab, ids(main11 main12 main13 main14 main15) coefs(rent_t rent_t1 rent_t2) ///
+* labelled "Log rent, year t" etc.; linc "Log income, year t". Inside a
+* quietly block, call it with noi: a noisily inside a program can't undo a
+* quietly from outside it, so without noi nothing is shown.
+*     noi _rtab, ids(main11 main12 main13 main14 main15) coefs(rent_t rent_t1 rent_t2) ///
 *         title("Main results: h_new") [heads(h_new h_one ...)]
 capture program drop _rtab
 program define _rtab
@@ -1389,7 +1391,7 @@ quietly {
     local o 0
     foreach y in h_new h_one h_both {
         local ++o
-        _rtab, ids(main`o'1 main`o'2 main`o'3 main`o'4 main`o'5) coefs(`rents') ///
+        noi _rtab, ids(main`o'1 main`o'2 main`o'3 main`o'4 main`o'5) coefs(`rents') ///
             title("Main results: `y' (per 1,000 at risk; ids main`o'1-main`o'5)")
     }
 
@@ -1402,7 +1404,7 @@ quietly {
         foreach tn in r o {
             local tl "a rented"
             if "`tn'" == "o" local tl "an owned"
-            _rtab, ids(alt`j'`tn'1 alt`j'`tn'2 alt`j'`tn'3 alt`j'`tn'4 alt`j'`tn'5) ///
+            noi _rtab, ids(alt`j'`tn'1 alt`j'`tn'2 alt`j'`tn'3 alt`j'`tn'4 alt`j'`tn'5) ///
                 coefs(alt_t alt_t1 alt_t2) ///
                 title("h_new_`tn': new cohabitants in `tl' home, rent `r' (ids alt`j'`tn'1-alt`j'`tn'5)")
         }
@@ -1411,12 +1413,13 @@ quietly {
     * Rent relative to income: one table per outcome
     count if sec == "income"
     if r(N) > 0 {
-        noi di as txt _n "RENT RELATIVE TO INCOME: the main results' specification with log `inclab'"
-        noi di as txt "in year t added; columns (1)-(5) are rungs 1-5. Compare with the main results."
+        noi di as txt _n "RENT RELATIVE TO INCOME: the main results' specification with log income"
+        noi di as txt "added (`inclab', year t);"
+        noi di as txt "columns (1)-(5) are rungs 1-5. Compare with the main results."
         local o 0
         foreach y in h_new h_one h_both {
             local ++o
-            _rtab, ids(inc`o'1 inc`o'2 inc`o'3 inc`o'4 inc`o'5) coefs(`rents' linc) ///
+            noi _rtab, ids(inc`o'1 inc`o'2 inc`o'3 inc`o'4 inc`o'5) coefs(`rents' linc) ///
                 title("`y' + log income (per 1,000 at risk; ids inc`o'1-inc`o'5)")
         }
     }
@@ -1432,7 +1435,7 @@ quietly {
             local o 0
             foreach y in pb_new pb_mar pb_sin {
                 local ++o
-                _rtab, ids(mov`j'`o'1 mov`j'`o'2 mov`j'`o'3 mov`j'`o'4 mov`j'`o'5) ///
+                noi _rtab, ids(mov`j'`o'1 mov`j'`o'2 mov`j'`o'3 mov`j'`o'4 mov`j'`o'5) ///
                     coefs(mv_t mv_t1 mv_t2) ///
                     title("`y' (per 1,000 people), rent `r' (ids mov`j'`o'1-mov`j'`o'5)")
             }
@@ -1446,7 +1449,7 @@ quietly {
         noi di as txt "all moved within the state (hs_new, hs_one, hs_both); rung 5. Columns (1)-(3):"
         noi di as txt "rent in t, t-1 and t-2 (as main15, main25, main35); (4)-(6): + log income (as"
         noi di as txt "inc15, inc25, inc35). Compare el with those, not b (the outcomes are smaller)."
-        _rtab, ids(ss15 ss25 ss35 ssi15 ssi25 ssi35) coefs(`rents' linc) ///
+        noi _rtab, ids(ss15 ss25 ss35 ssi15 ssi25 ssi35) coefs(`rents' linc) ///
             heads(hs_new hs_one hs_both hs_new hs_one hs_both) ///
             title("Same-state movers (per 1,000 at risk; ids ss15-ss35, ssi15-ssi35)")
     }
