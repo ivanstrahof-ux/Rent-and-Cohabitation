@@ -48,17 +48,18 @@ new_cohab.do" part of its header.
    measure those are the main results' cells, so the two split h_new by
    tenure.
 
-   **Single-rent regressions** (the same-state ss/ssa rows and the checks).
-   One rent regressor (year t or the mean of t-1 and t, by `rtime`):
-   - *Levels* (ssa1-ssa2, and ssa11 for h_one):
+   **Single-rent regressions** (only in `new_cohab_desc_checks.do`: its
+   base rows and the checks that vary them). One rent regressor (year t or
+   the mean of t-1 and t, by `rtime`), counting every mover:
+   - *Levels* (baseL1-baseL3: h_new, h_one, h_both):
 
      ```
      h[u,t,a] = b lnR[u,t] + FE(unit x age [x MIGPUMA vintage])
               + FE(division x year x age) + e
      ```
 
-   - *Differences* (ssa3-ssa6, rent growth): k-year changes, k = `fdmain`
-     (the growth rows in `new_cohab_desc_checks.do` use each k in its `fdk`):
+   - *Differences* (baseF1, baseF3, and the growth rows for each k in
+     `fdk`): k-year changes, k = `fdmain`:
 
      ```
      h[u,t,a] - h[u,t-k,a] = b (lnR[u,t] - lnR[u,t-k])
@@ -73,14 +74,6 @@ new_cohab.do" part of its header.
      unit x age effects, the counterpart of the vintage effects in levels.
      Weights 1 / (1/atrisk[t] + 1/atrisk[t-k]), to which a change's sampling
      variance is about proportional.
-   - *No time effects* (ssa7-ssa8): h_new in levels and differences without
-     year effects, SEs clustered by unit and year, so they include the
-     national co-movement of rents and move-ins.
-   - *Trends in levels* (ssa9-ssa10): ssa1-ssa2 plus unit x age linear
-     trends.
-
-   The ssa rows (in the samestate group, counting every mover) are what the
-   same-state rows and the checks in `new_cohab_desc_checks.do` compare with.
 
 3. **Division x year x age effects stay:** they define "more" (more than in
    the rest of the division that year). `spec2` (in
@@ -129,10 +122,13 @@ new_cohab.do" part of its header.
    income. They run on the main results' cells that have income, so each row
    compares with the same rung of `main<o><r>`.
 
-8. **Same-state movers** (the ss rows): the single-rent regressions ssa1-ssa11
-   again, counting only new couples whose movers all moved within the state,
-   to see whether the rent association comes from local moves rather than
-   moves from other states or abroad.
+8. **Same-state movers** (the ss rows): h_new, h_one and h_both counting
+   only new couples whose movers all moved within the state (hs_new,
+   hs_one, hs_both), to see whether the rent association comes from local
+   moves rather than moves from other states or abroad. Only rung 5 of the
+   ladder, with rent in t, t-1 and t-2 (`ss<o>5`, compared with
+   `main<o>5`) and with log income in year t added (`ssi<o>5`, compared
+   with the income rows' rung 5).
 
 9. **Robustness checks are in `new_cohab_desc_checks.do`**, run after
    `new_cohab_desc.do`: coverage of the rent measures, rent growth over each
