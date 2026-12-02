@@ -48,6 +48,23 @@ new_cohab.do" part of its header.
    measure those are the main results' cells, so the two split h_new by
    tenure.
 
+   **Rent in changes (`rentform = diff`).** Every regression in the full
+   tables (main, alt, income, moves and same-state rows, and so the headline
+   table) swaps the three rent levels for the two changes in log rent:
+
+   ```
+   h[u,t,a] = c1 (lnR[u,t] - lnR[u,t-1]) + c2 (lnR[u,t-1] - lnR[u,t-2]) + FE + e
+   ```
+
+   with the same ladder and cells (the changes need rent in all three
+   years, as the levels do). The coefficients are `rent_d1` and `rent_d2`
+   (`alt_d1`/`alt_d2`, `mv_d1`/`mv_d2`), two rows per id, labelled "Log rent,
+   t minus t-1" and "Log rent, t-1 minus t-2". It is the levels regression
+   with b0 + b1 + b2 = 0 (b0 = c1, b1 = c2 - c1, b2 = -c2): rent that is
+   equally high in all three years adds nothing, only its changes count.
+   Income in the income and ssi rows stays the log level in year t.
+   `rentform = levels` (the default) is the regression above.
+
    **Single-rent regressions** (only in `new_cohab_desc_checks.do`: its
    base rows and the checks that vary them). One rent regressor (year t or
    the mean of t-1 and t, by `rtime`), counting every mover:
