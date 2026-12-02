@@ -48,26 +48,40 @@ new_cohab.do" part of its header.
    measure those are the main results' cells, so the two split h_new by
    tenure.
 
-   **Rent in changes (`rentform = diff`).** Every regression in the full
-   tables (main, alt, income, moves and same-state rows, and so the headline
-   table) swaps the three rent levels for the two changes in log rent:
+   **Rent form (`rentform`).** Every regression in the full tables (main,
+   alt, income, moves and same-state rows, and so the headline table) uses
+   the rent regressors `rentform` picks, always with the same ladder and on
+   the same cells (rent in t, t-1 and t-2), so the forms differ only in the
+   regressors:
+   - `levels` (the default): log rent in t, t-1 and t-2, the regression
+     above.
+   - `diff`: the two changes in log rent in place of the three levels:
 
-   ```
-   h[u,t,a] = c1 (lnR[u,t] - lnR[u,t-1]) + c2 (lnR[u,t-1] - lnR[u,t-2]) + FE + e
-   ```
+     ```
+     h[u,t,a] = c1 (lnR[u,t] - lnR[u,t-1]) + c2 (lnR[u,t-1] - lnR[u,t-2]) + FE + e
+     ```
 
-   with the same ladder and cells (the changes need rent in all three
-   years, as the levels do). The coefficients are `rent_d1` and `rent_d2`
-   (`alt_d1`/`alt_d2`, `mv_d1`/`mv_d2`), two rows per id, labelled "Log rent,
-   t minus t-1" and "Log rent, t-1 minus t-2". It is the levels regression
-   with b0 + b1 + b2 = 0 (b0 = c1, b1 = c2 - c1, b2 = -c2): rent that is
-   equally high in all three years adds nothing, only its changes count.
-   Income in the income and ssi rows stays the log level in year t.
-   `rentform = levels` (the default) is the regression above.
+     The coefficients are `rent_d1` and `rent_d2` (`alt_d1`/`alt_d2`,
+     `mv_d1`/`mv_d2`), two rows per id, labelled "Log rent, t minus t-1"
+     and "Log rent, t-1 minus t-2". It is the levels regression with
+     b0 + b1 + b2 = 0 (b0 = c1, b1 = c2 - c1, b2 = -c2): rent that is
+     equally high in all three years adds nothing, only its changes count.
+   - `t`: log rent in year t only (`rent_t`, `alt_t`, `mv_t`), one row per
+     id.
+   - `t1`: log rent in year t-1 only (`rent_t1`, `alt_t1`, `mv_t1`), one row
+     per id.
 
-   **Single-rent regressions** (only in `new_cohab_desc_checks.do`: its
-   base rows and the checks that vary them). One rent regressor (year t or
-   the mean of t-1 and t, by `rtime`), counting every mover:
+   With `t` or `t1`, b also carries rent in the years left out, as far as it
+   moves with the year kept; a `levels` run on the same cells shows how much
+   belongs to that year itself. Rung 5 with `rentform = t` has the
+   fixed effects of the checks' levels rows (without vintage effects), but
+   on the cells with rent in all three years. Income in the income and ssi
+   rows stays the log level in year t whatever `rentform` is.
+
+   **Single-rent regressions in `new_cohab_desc_checks.do`** (its base rows
+   and the checks that vary them; `rentform` doesn't apply there). One rent
+   regressor (year t or the mean of t-1 and t, by `rtime`), counting every
+   mover:
    - *Levels* (baseL1-baseL3: h_new, h_one, h_both):
 
      ```

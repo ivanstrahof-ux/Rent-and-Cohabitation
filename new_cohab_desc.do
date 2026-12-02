@@ -46,6 +46,11 @@
 *                three rent coefficients forced to sum to zero (b0 = c1,
 *                b1 = c2 - c1, b2 = -c2): rent that is equally high in all
 *                three years adds nothing, only its changes count.
+*                rentform = t or t1 keeps one of the three levels instead:
+*                  h[u,t,a] = b lnR[u,t] + FE + e     (t)
+*                  h[u,t,a] = b lnR[u,t-1] + FE + e   (t1)
+*                again on the same cells, so b also carries rent in the
+*                years left out, as far as it moves with the year kept.
 *   Checks       new_cohab_desc_checks.do: one rent regressor (year t or the
 *                mean of t-1 and t: rtime), in levels
 *                h[u,t,a] = b lnR[u,t] + FE(unit x age [x MIGPUMA vintage])
@@ -63,7 +68,7 @@
 * 2016 (needs zori_files).
 *
 * Rent timing (rtime). Every result in this file uses rent in t, t-1 and t-2
-* (and income in t) whatever rtime is. new_cohab_desc_checks.do uses _x,
+* (or the part of them rentform picks; income in t) whatever rtime is. new_cohab_desc_checks.do uses _x,
 * which holds rents, prices and
 * income in year t (rtime = t or tall) or the mean of years t-1 and t
 * (rtime = avg, as in new_cohab.do). The move-in happened in the 12 months
@@ -175,8 +180,10 @@ local rtime      t                   // rent timing (prices and income follow it
 local rentform   levels              // the rent regressors of every row in this file (main, alt,
                                      //   income, moves, same-state: the full tables): levels = log
                                      //   rent in t, t-1 and t-2; diff = the changes in log rent from
-                                     //   t-1 to t and from t-2 to t-1, with no level. Same cells
-                                     //   either way. new_cohab_desc_checks.do doesn't use it
+                                     //   t-1 to t and from t-2 to t-1, with no level; t = log rent
+                                     //   in t only; t1 = log rent in t-1 only. Same cells (rent in
+                                     //   t, t-1 and t-2) whichever it is. new_cohab_desc_checks.do
+                                     //   doesn't use it
 local incmeas    lnW                 // income rows and ssi (year t): lnW (median INCWAGE of 18-44 year olds with
                                      //   wages) or lnI (median INCTOT, total personal income)
 local vintfe     0                   // 1 = unit x age x MIGPUMA-vintage FE (and their counterpart
@@ -217,20 +224,28 @@ if !inlist("`rtime'", "t", "tall", "avg") {
 }
 local rtlab "year t"
 if "`rtime'" == "avg" local rtlab "mean of t-1 and t"
-if !inlist("`rentform'", "levels", "diff") {
-    di as error "rentform must be levels or diff"
+if !inlist("`rentform'", "levels", "diff", "t", "t1") {
+    di as error "rentform must be levels, diff, t or t1"
     exit 198
 }
 * rentform: rsfx holds the suffixes of the rent regressors (rent_t, alt_t,
 * mv_t, ...; rent_d1 = log rent in t less t-1, rent_d2 = t-1 less t-2), rflab
-* says what they are, and hl_<suffix> labels each in the headline table
+* says what they are, and hl_<suffix> labels each in the headline table. ryr
+* is the one rent year with rentform = t or t1
+local ryr
 if "`rentform'" == "levels" {
     local rsfx  t t1 t2
     local rflab "rent in t, t-1 and t-2"
 }
-else {
+else if "`rentform'" == "diff" {
     local rsfx  d1 d2
     local rflab "changes in rent, t-1 to t and t-2 to t-1"
+}
+else {
+    local rsfx  `rentform'
+    local ryr   t
+    if "`rentform'" == "t1" local ryr t-1
+    local rflab "rent in `ryr' only"
 }
 local hl_t  "rent in t"
 local hl_t1 "rent in t-1"
@@ -1041,8 +1056,9 @@ quietly {
     * rentform = diff: the regressors are rent_d1 (rent_t - rent_t1) and
     * rent_d2 (rent_t1 - rent_t2) instead, two rows per id (rent_d1 is the key
     * row), each b per log point of rent growth over that year, the other
-    * year's growth held fixed. Same ladder and cells. All the rows below
-    * (alt, income, moves, same-state) follow rentform the same way.
+    * year's growth held fixed. rentform = t or t1: rent_t or rent_t1 alone,
+    * one row per id. Same ladder and cells. All the rows below (alt, income,
+    * moves, same-state) follow rentform the same way.
     * Each regression is a plain reghdfe command (rung r's fixed effects in
     * lad<r>), saved to the results file with _post, which reads it from e():
     * nothing is run twice, and what is saved is what is shown.
@@ -1050,7 +1066,8 @@ quietly {
     `sh' di as txt _n "Main results. Rent: `mainrent', `rflab' (rentform = `rentform');"
     `sh' di as txt "no price control. A ladder of fixed effects, on the same cells (lsample) in every rung."
     local pm h(`H') sec(main) rent(`mainrent') xsd     // _post options shared by every main row
-    * The rent regressors: rent_t rent_t1 rent_t2, or rent_d1 rent_d2 (rentform)
+    * The rent regressors (rentform): rent_t rent_t1 rent_t2 (levels), rent_d1
+    * rent_d2 (diff), rent_t (t) or rent_t1 (t1)
     local rents
     foreach s of local rsfx {
         local rents `rents' rent_`s'
@@ -1091,7 +1108,8 @@ quietly {
     *          rented, h_new_r; o = owned, h_new_o), rung r. Three rows each,
     *          one per rent coefficient: coef alt_t, alt_t1, alt_t2, measure j's
     *          log rent in t, t-1 and t-2 (alt_t is the key row). With
-    *          rentform = diff, two rows: alt_d1 and alt_d2, its changes
+    *          rentform = diff, two rows: alt_d1 and alt_d2, its changes;
+    *          with t or t1, one: alt_t or alt_t1
     *   weights  people at risk;  SEs clustered by unit
     *------------------------------------------------------------------------------
     `sh' di as txt _n "New couples by tenure: `rflab' along the ladder, every rent measure"
@@ -1138,8 +1156,8 @@ quietly {
     *   inc<o><r>  outcome o (1 h_new, 2 h_one, 3 h_both, as in main), rung r.
     *          Four rows each, one per coefficient: coef
     *          rent_t, rent_t1, rent_t2 (rent_t is the key row) and linc
-    *          (rentform = diff: rent_d1, rent_d2 and linc; income stays the
-    *          log level in year t)
+    *          (other rentform values: main's rent regressors and linc;
+    *          income stays the log level in year t)
     *   sample   isample (_lsamp): the main results' cells that also have
     *            income, the same cells in every rung. If income covers every
     *            cell, these are main's cells, so inc<o><r> compares directly
@@ -1197,7 +1215,8 @@ quietly {
     *   mov<j><o><r>  outcome o, rung r. Three rows each, one per rent
     *          coefficient: coef mv_t, mv_t1, mv_t2, measure j's log rent in
     *          t, t-1 and t-2 (mv_t is the key row). With rentform = diff,
-    *          two rows: mv_d1 and mv_d2, its changes
+    *          two rows: mv_d1 and mv_d2, its changes; with t or t1, one:
+    *          mv_t or mv_t1
     *   sample   msample (_lsamp): measure j's ladder cells with all three
     *            outcomes, the same cells in every rung and outcome. For the
     *            main measure, the main results' cells that nc_plcells covers.
@@ -1271,8 +1290,8 @@ quietly {
     *   ssi<o>5  the same + log income in year t: the income rows' rung 5
     *            with the same-state outcome (needs income data)
     * Three rows per id, one per rent coefficient (rent_t is the key row), and
-    * a fourth for linc in ssi (rentform = diff: rent_d1 and rent_d2 in place
-    * of the three, as in main). Samples: the main results' cells (lsample) and
+    * a fourth for linc in ssi (other rentform values: main's rent regressors
+    * in place of the three). Samples: the main results' cells (lsample) and
     * the income rows' cells (isample), less any without the same-state
     * outcomes (_lsamp), so each row compares with main<o>5 or the matching
     * income row on the same cells. Weights people at risk; SEs clustered by
@@ -1353,7 +1372,7 @@ quietly {
     noi di as txt "Main results: `mainrent' in years t, t-1 and t-2: " as res %6.0fc `l_nc' ///
         as txt " cells (unit x year x age group), " as res `l_nu' as txt " units, outcome years " ///
         as res "`l_y0'-`l_y1'" as txt "."
-    noi di as txt "Rent regressors in every table here (rentform = `rentform'): `rflab'."
+    noi di as txt "Rent regressors in every table here (rentform = `rentform'): `rflab', on those cells."
     noi di as txt "new_cohab_desc_checks.do: `mainrent', `rtlab' (rtime = `rtime'): " as res %6.0fc `m_nc' ///
         as txt " cells, " as res `m_nu' as txt " units, outcome years " as res "`m_y0'-`m_y1'" ///
         as txt "."
@@ -1370,8 +1389,8 @@ quietly {
         gen str8  group  = ""
         gen str60 result = ""
         local k 0
-        * Each group: one row per rent coefficient (rsfx: rent in t, t-1 and
-        * t-2, or its changes with rentform = diff), labelled hl_<suffix>
+        * Each group: one row per rent coefficient (rsfx, set by rentform),
+        * labelled hl_<suffix>
         * Main: rung 5 of the ladder, each rent coefficient
         local o 0
         foreach y in h_new h_one h_both {
@@ -1435,6 +1454,17 @@ quietly {
         noi di as txt "    with rent in t, t-1 and t-2 in one regression: each b holds the other two"
         noi di as txt "    years' rent fixed. Every rung is in the Main results table below."
     }
+    else if "`ryr'" != "" {
+        noi di as txt "  Nothing here is an effect of rent: rent and move-ins can both follow local"
+        noi di as txt "    booms. b: new cohabitations per 1,000 at risk per log point of rent in year"
+        noi di as txt "    `ryr', relative to the rest of the division that year; b/10 is roughly the"
+        noi di as txt "    change for 10% higher rent. el = b / mean of the outcome, an elasticity."
+        noi di as txt "  Main: rung 5 of the ladder (unit x age and division x year x age effects),"
+        noi di as txt "    with rent in `ryr' as the only rent regressor (rentform = `rentform'), on the"
+        noi di as txt "    cells with rent in t, t-1 and t-2. With the other years left out, b also"
+        noi di as txt "    carries rent in those years, as far as it moves with rent in `ryr'. Every"
+        noi di as txt "    rung is in the Main results table below."
+    }
     else {
         noi di as txt "  Nothing here is an effect of rent: rent and move-ins can both follow local"
         noi di as txt "    booms. b: new cohabitations per 1,000 at risk per log point of rent growth"
@@ -1480,6 +1510,10 @@ quietly {
     * Main results: one table per outcome, rungs 1-5
     if "`rentform'" == "levels" {
         noi di as txt _n "MAIN RESULTS: `mainrent' in t, t-1 and t-2 in one regression; columns (1)-(5) are"
+    }
+    else if "`ryr'" != "" {
+        noi di as txt _n "MAIN RESULTS: log `mainrent' in year `ryr' only (rentform = `rentform'), on the"
+        noi di as txt "cells with rent in t, t-1 and t-2; columns (1)-(5) are"
     }
     else {
         noi di as txt _n "MAIN RESULTS: the changes in log `mainrent' from t-1 to t and from t-2 to t-1"
@@ -1593,6 +1627,12 @@ quietly {
     if "`rentform'" == "levels" {
         noi di as txt "    Log rent in t-1 and t-2: rent one and two years earlier, holding rent in"
         noi di as txt "    t fixed."
+    }
+    else if "`ryr'" != "" {
+        noi di as txt "    rentform = `rentform': rent in `ryr' is the only rent regressor, so b also"
+        noi di as txt "    carries rent in the other two years, as far as it moves with rent in"
+        noi di as txt "    `ryr'. Compare with a levels run (rentform = levels), on the same cells,"
+        noi di as txt "    to see how much of it belongs to rent in `ryr' itself."
     }
     else {
         noi di as txt "    rentform = diff: read high-rent years as years of faster rent growth. Log"
