@@ -1,8 +1,9 @@
 *==============================================================================
 * new_cohab_marriage.do
 * Do the extra move-ins of high-rent years turn into extra marriages?
-* ACS 2006-2019 (marriage outcomes from 2008). Same units, cells, fixed effects
-* and rent measure as new_cohab_desc.do; run that file first.
+* ACS 2006-2019 (marriage outcomes from 2008). Same units, cells, rent measure,
+* rent regressors (log rent in t, t-1 and t-2) and fixed effects (rung 5 of the
+* ladder) as new_cohab_desc.do's main results; run that file first.
 *
 * Background. In new_cohab_desc.do, more couples move in together in a unit's
 * high-rent years, relative to the rest of its division, and the association
@@ -41,14 +42,22 @@
 *      in c+1, c+2 and c+3, and summed; couples still cohabiting in a home they
 *      both lived in a year before; and all newlyweds from c to c+3.
 *
+* Rent, as in new_cohab_desc.do's main results: log rent in c, c-1 and c-2
+* (rent_t, rent_t1, rent_t2), with unit x age and division x year x age fixed
+* effects (its rung 5, no MIGPUMA vintage effects). Every slope here is the
+* one on rent in c, with rent in c-1 and c-2 held fixed: the coefficient the
+* main results' key rows (main15-main35, rent_t) report.
+*
 * Translation ratio (theta). Each row regresses a follow-up outcome y on rent
-* in year c and, on the same cells, the extra couples x (the first stage, e.g.
-* new couples who both moved in c) on the same rent. theta = slope of y /
-* slope of x: extra marriages (or couples still together) per extra new
-* couple. Its 95% set is Fieller's, which with one instrument is the
-* Anderson-Rubin set: valid however weak the first stage, and unbounded when
-* the first stage isn't significant. The p-value of theta = 0 is the p-value
-* of y's slope.
+* in c, c-1 and c-2 and, on the same cells, the extra couples x (the first
+* stage, e.g. new couples who both moved in c) on the same rents. theta =
+* slope of y on rent in c / slope of x on rent in c: extra marriages (or
+* couples still together) per extra new couple. It is the IV estimate with
+* rent in c as the one excluded instrument and rent in c-1 and c-2 as
+* controls in both regressions. Its 95% set is Fieller's, which with one
+* instrument is the Anderson-Rubin set: valid however weak the first stage,
+* and unbounded when the first stage isn't significant. The p-value of theta
+* = 0 is the p-value of y's slope.
 *
 * Benchmarks (bench). T and M rows compare theta with the average couple. From
 * pooled counts on T1's cells, among cohabiting couples who set up a home
@@ -61,7 +70,8 @@
 * below 2 means the row can't tell the benchmark from zero.
 *
 * Inputs, in outdir, from new_cohab_desc.do (same sfx and remainders):
-* nc_metros, nc_metro_division, nc_hhmovedin, nc_popcells, ncd_exposures.
+* nc_metros, nc_metro_division, nc_hhmovedin, nc_popcells, ncd_exposures, and
+* ncd_cells (only for the rent measure that run used, with mainrent = "").
 * The person pass needs MARRINYR. If the person extracts don't have it, revise
 * them on IPUMS USA to add it, or make one small extract instead: the ACS
 * 2008-2019 1-year samples, variable MARRINYR (IPUMS adds YEAR, SERIAL and
@@ -95,12 +105,16 @@ local lastout    2019                // last outcome year. 2020 is out (experime
                                      //   and 2021 too, since many weddings moved in 2020-21
 local pages      18 44               // ages in the person pass
 local agecuts    18 25 35 45         // age groups 18-24, 25-34, 35-44
-local mainrent   idx2                // rent measure, from ncd_exposures: idx2 or lnR_all
-local vintfe     1                   // 1 = unit x age x MIGPUMA-vintage effects, as in the main rows
+local mainrent   ""                  // rent measure, from ncd_exposures: "" = the one
+                                     //   new_cohab_desc.do used (read from ncd_cells); or idx2
+                                     //   or lnR_all
+local vintfe     0                   // 0 = unit x age and division x year x age effects, as in
+                                     //   new_cohab_desc.do's main results (rung 5); 1 = unit x age
+                                     //   x MIGPUMA-vintage effects in place of unit x age
 local rebuild    0                   // 1 = redo the person pass (after changing extracts or ages)
 
-if !inlist("`mainrent'", "idx2", "lnR_all") {
-    di as error "mainrent must be idx2 or lnR_all"
+if !inlist("`mainrent'", "", "idx2", "lnR_all") {
+    di as error `"mainrent must be "" (new_cohab_desc.do's measure), idx2 or lnR_all"'
     exit 198
 }
 foreach p in reghdfe ftools {
@@ -115,12 +129,26 @@ local ahi : word 2 of `pages'
 local tag `sfx'
 if `remainders' local tag `sfx'r
 cd "`root'"
-foreach f in nc_metros nc_metro_division nc_hhmovedin nc_popcells ncd_exposures {
+local ncin nc_metros nc_metro_division nc_hhmovedin nc_popcells ncd_exposures
+if "`mainrent'" == "" local ncin `ncin' ncd_cells
+foreach f of local ncin {
     capture confirm file "`outdir'/`f'`tag'.dta"
     if _rc {
         di as error "`outdir'/`f'`tag'.dta not found. Run new_cohab_desc.do first, with the"
         di as error "same sfx and remainders."
         exit 601
+    }
+}
+* mainrent = "": the main rent measure new_cohab_desc.do used, which it stores
+* with its cells (as new_cohab_desc_checks.do reads it)
+if "`mainrent'" == "" {
+    quietly use in 1 using "`outdir'/ncd_cells`tag'.dta", clear
+    local mainrent : char _dta[ncd_mainrent]
+    clear
+    if "`mainrent'" == "" {
+        di as error "ncd_cells`tag'.dta doesn't say which rent measure new_cohab_desc.do used."
+        di as error "Rerun new_cohab_desc.do, or set mainrent to idx2 or lnR_all."
+        exit 198
     }
 }
 foreach f of local pextracts {
@@ -132,16 +160,19 @@ foreach f of local pextracts {
 }
 quietly describe using "`outdir'/ncd_exposures`tag'.dta", varlist
 local evl `r(varlist)'
-local okr : list posof "`mainrent'_x" in evl
-if `okr' == 0 {
-    di as error "ncd_exposures`tag'.dta has no `mainrent'_x"
-    exit 111
+* Log rent in c, c-1, c-2 and c+1 (_l0, _l1, _l2, _f1)
+foreach s in l0 l1 l2 f1 {
+    local okr : list posof "`mainrent'_`s'" in evl
+    if `okr' == 0 {
+        di as error "ncd_exposures`tag'.dta has no `mainrent'_`s'. Rerun new_cohab_desc.do."
+        exit 111
+    }
 }
 
 capture log close ncm
 log using "`outdir'/new_cohab_marriage`tag'.log", replace text name(ncm)
 di as txt "Started " c(current_date) " " c(current_time)
-di as txt "Rent: `mainrent'. Outcome years through `lastout'. Ages `alo'-`ahi'."
+di as txt "Rent: `mainrent' in c, c-1 and c-2. Outcome years through `lastout'. Ages `alo'-`ahi'."
 
 *------------------------------------------------------------------------------
 * Programs
@@ -164,11 +195,15 @@ end
 * _ratio: one row of section 4.
 *     _ratio y x z [controls] [if], h(handle) id(T1) sec(T) spec("...") ///
 *         absorb(<FE>) w(pop) [bench(#)]
+* Section 4 passes z = rent_t (rent in c) and controls rent_t1 rent_t2 (rent
+* in c-1 and c-2; T7-T8 add rent_f1), so each slope below is the one on rent
+* in c with the other years' rent held fixed, in y's and x's regressions alike.
 * On one sample (cells with y, x, z, the controls and the weight) it runs
 *     reghdfe y z controls, reghdfe x z controls, reghdfe (y - x) z controls
 * all [aw = w], absorb(<FE>), vce(cluster metro). These give the slopes of y
 * and x on z (rent) and their covariance: the clustered variance of (y - x)'s
-* slope is V(y) + V(x) - 2 Cov. theta = slope of y / slope of x. Its 95% set
+* slope is V(y) + V(x) - 2 Cov. theta = slope of y / slope of x: the IV
+* estimate of y on x with z the one excluded instrument. Its 95% set
 * is Fieller's: the values t0 for which (slope y - t0 slope x) isn't
 * significantly different from zero at 5%,
 *     (sy - t0 sx)^2 <= k (Vy - 2 t0 Cov + t0^2 Vx),   k = t(0.975, G-1)^2,
@@ -536,15 +571,26 @@ label var p_d1o    "Home set up 13-23 months ago, both there a year ago: married
 label var p_d1t    "p_d1c + p_d1m: together in that home, unmarried a year ago"
 
 merge m:1 metro using "`outdir'/nc_metro_division`tag'.dta", keepusing(division) keep(match) nogen
-merge m:1 metro year using "`outdir'/ncd_exposures`tag'.dta", keepusing(`mainrent'_x) ///
-    keep(master match) nogen
-gen double rent = `mainrent'_x
-label var rent "Log rent (`mainrent'), mean of c-1 and c"
+merge m:1 metro year using "`outdir'/ncd_exposures`tag'.dta", ///
+    keepusing(`mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1) keep(master match) nogen
+* Rent as in new_cohab_desc.do's main results: log rent in c, c-1 and c-2. Its
+* rows' slopes are on rent_t, with rent_t1 and rent_t2 held fixed. rent_f1:
+* rent in c+1, held fixed too in T7-T8
+gen double rent_t  = `mainrent'_l0
+gen double rent_t1 = `mainrent'_l1
+gen double rent_t2 = `mainrent'_l2
+gen double rent_f1 = `mainrent'_f1
+drop `mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1
+label var rent_t  "Log rent (`mainrent'), year c"
+label var rent_t1 "Log rent (`mainrent'), year c-1"
+label var rent_t2 "Log rent (`mainrent'), year c-2"
+label var rent_f1 "Log rent (`mainrent'), year c+1"
+gen byte rsample = rent_t < . & rent_t1 < . & rent_t2 < .
+label var rsample "Rent in c, c-1 and c-2 (as the main results' cells)"
+local rents rent_t rent_t1 rent_t2
 gen byte vint = year >= 2012                      // MIGPUMA vintage, as in new_cohab_desc.do
 egen long g_ma = group(metro agegrp)
 xtset g_ma year
-gen double rent_f1 = F1.rent
-label var rent_f1 "Log rent (`mainrent') in c+1"
 * Follow-up outcomes, on the row of the cohort year c
 foreach v in d1m d1c d1t d1o mstay cstay {
     gen double f1_`v' = F1.p_`v'
@@ -562,8 +608,11 @@ gen double cum_mall  = p_mall + F1.p_mall + F2.p_mall + F3.p_mall
 label var cum_mstay "p_mstay summed over c+1 to c+3"
 label var cum_both  "p_both summed over c to c+2"
 label var cum_mall  "p_mall summed over c to c+3"
-local fe metro#agegrp#vint division#year#agegrp
-if !`vintfe' local fe metro#agegrp division#year#agegrp
+* Fixed effects of new_cohab_desc.do's main results, rung 5 (lad5): unit x age
+* and division x year x age, no MIGPUMA vintage effects. vintfe = 1 makes the
+* unit x age effects unit x age x vintage instead
+local fe metro#agegrp division#year#agegrp
+if `vintfe' local fe metro#agegrp#vint division#year#agegrp
 compress
 save "`outdir'/ncm_cells`tag'.dta", replace
 
@@ -571,12 +620,13 @@ save "`outdir'/ncm_cells`tag'.dta", replace
 * 3. Descriptives and benchmarks
 *==============================================================================
 di as txt _n "{hline 78}" _n "3. Descriptives and benchmarks" _n "{hline 78}"
-di as txt "Means per 1,000 people aged `alo'-`ahi', outcome years 2008-`lastout', cells with rent:"
+di as txt "Means per 1,000 people aged `alo'-`ahi', outcome years 2008-`lastout', cells with rent"
+di as txt "in c, c-1 and c-2:"
 tabstat p_new p_one p_both p_amb p_bany p_cstay p_cohab p_mall p_mstay p_mreloc p_mone ///
-    p_mboth p_many p_unew p_jboth p_d1c p_d1m p_d1o p_d1t if year >= 2008 & rent < . ///
+    p_mboth p_many p_unew p_jboth p_d1c p_d1m p_d1o p_d1t if year >= 2008 & rsample ///
     [aw = pop], statistics(mean) columns(statistics) format(%8.2f) varwidth(9)
 
-quietly summarize p_mall if year >= 2008 & rent < . [aw = pop]
+quietly summarize p_mall if year >= 2008 & rsample [aw = pop]
 local mall = r(mean)
 di as txt _n "Newlyweds living with their spouse, by where the two lived a year before:"
 local i 0
@@ -585,12 +635,12 @@ foreach v in mstay mreloc mone mboth {
     local lab : word `i' of "both in this home (lived together before marrying)" ///
         "both moved, from the same place" "one partner moved in" ///
         "both moved, from different places"
-    quietly summarize p_`v' if year >= 2008 & rent < . [aw = pop]
+    quietly summarize p_`v' if year >= 2008 & rsample [aw = pop]
     di as txt "  " %-52s "`lab'" as res %5.1f 100 * r(mean) / `mall' as txt "%"
 }
-quietly summarize p_mboth if year >= 2008 & rent < . [aw = pop]
+quietly summarize p_mboth if year >= 2008 & rsample [aw = pop]
 local a = r(mean)
-quietly summarize p_jboth if year >= 2008 & rent < . [aw = pop]
+quietly summarize p_jboth if year >= 2008 & rsample [aw = pop]
 di as txt _n "Couples who set up a home together from different places in the past year:"
 di as txt "  " as res %4.1f 100 * `a' / r(mean) as txt "% were married at the interview."
 quietly summarize n_bmv1, meanonly
@@ -603,7 +653,7 @@ di as txt "Cohabiting couples who both moved whose householder moved in within 1
 di as txt "  (MOVEDIN = 1; should be close to 100%): " as res %5.1f 100 * `a' / `b' as txt "%"
 
 * Benchmarks from the cohort, on T1's cells
-local tb rent < . & p_bany < . & f1_d1m < . & f1_d1c < .
+local tb rsample & p_bany < . & f1_d1m < . & f1_d1c < .
 quietly count if `tb'
 if r(N) == 0 {
     di as error "No cells for the one-year follow-up: check MARRINYR and the years."
@@ -620,9 +670,9 @@ local qbar3 : display %9.6f 3 * `m_f1_d1m' / `m_p_bany'
 foreach s in qbar cbar rbar qbar3 {
     local `s' = strtrim("``s''")
 }
-quietly summarize p_mstay if year >= 2008 & rent < . & p_new < . [aw = pop]
+quietly summarize p_mstay if year >= 2008 & rsample & p_new < . [aw = pop]
 local a = r(mean)
-quietly summarize p_new if year >= 2008 & rent < . & p_mstay < . [aw = pop]
+quietly summarize p_new if year >= 2008 & rsample & p_mstay < . [aw = pop]
 local lam = `a' / r(mean)
 di as txt _n "Benchmarks: the average couple. Of cohabiting couples who set up a home together"
 di as txt "in c (both moved, any origin), the share seen in that home in c+1:"
@@ -640,27 +690,33 @@ di as txt "  turned into marriages within 3 years (Copen, Daniels and Mosher 201
 *    U  same year:   y and x in c
 *    T  one year:    y in c+1 (the cohort that set up a home in c), x in c
 *    M  three years: y in c+1, c+2, c+3 or summed, x in c (M4: summed c to c+2)
-*    Rent in c throughout (mean of c-1 and c). Fixed effects as in
-*    new_cohab_desc.do's main rows: unit x age x MIGPUMA vintage (of c) and
-*    division x year (of c) x age. The latter equal division x year x age
-*    effects of the outcome year, since the follow-up gap is fixed in a row.
+*    Rent as in new_cohab_desc.do's main results: log rent in c, c-1 and c-2
+*    (rents: rent_t rent_t1 rent_t2) in every regression, y's and x's alike,
+*    and every slope is the one on rent_t, rent in c with rent in c-1 and c-2
+*    held fixed (T7-T8 hold rent in c+1 fixed too). Fixed effects as in its
+*    main results' rung 5: unit x age and division x year (of c) x age, no
+*    MIGPUMA vintage effects (vintfe = 0). The division x year effects equal
+*    division x year x age effects of the outcome year, since the follow-up
+*    gap is fixed in a row.
 *==============================================================================
 di as txt _n "{hline 78}" _n "4. Rows" _n "{hline 78}"
-di as txt "Rent: `mainrent', mean of c-1 and c. Fixed effects: `fe'."
+di as txt "Rent: `mainrent' in c, c-1 and c-2; slopes on rent in c, with c-1 and c-2 held fixed."
+di as txt "Fixed effects: `fe'."
 di as txt "Weights: people aged `alo'-`ahi' in the cell in c. SEs clustered by unit."
-di as txt "Slopes are per 1,000 people per log point of rent (b/10: about 10% higher rent)."
+di as txt "Slopes are per 1,000 people per log point of rent in c (b/10: about 10% higher rent)."
 
-* The key regressions written out; the rows below rerun them with their ratios
-gen byte s_u2 = rent < . & p_both < . & p_mboth < .
-gen byte s_t1 = rent < . & p_both < . & f1_d1m < .
+* The key regressions written out (the coefficient on rent_t is each row's
+* slope); the rows below rerun them with their ratios
+gen byte s_u2 = rsample & p_both < . & p_mboth < .
+gen byte s_t1 = rsample & p_both < . & f1_d1m < .
 di as txt _n "First stage: new couples who both moved, from different places (U2's cells)"
-reghdfe p_both rent if s_u2 [aw = pop], absorb(`fe') vce(cluster metro)
+reghdfe p_both `rents' if s_u2 [aw = pop], absorb(`fe') vce(cluster metro)
 di as txt _n "U2: newlyweds who both moved, from different places, same year and cells"
-reghdfe p_mboth rent if s_u2 [aw = pop], absorb(`fe') vce(cluster metro)
+reghdfe p_mboth `rents' if s_u2 [aw = pop], absorb(`fe') vce(cluster metro)
 di as txt _n "First stage on T1's cells (cohort years with a follow-up year)"
-reghdfe p_both rent if s_t1 [aw = pop], absorb(`fe') vce(cluster metro)
+reghdfe p_both `rents' if s_t1 [aw = pop], absorb(`fe') vce(cluster metro)
 di as txt _n "T1: the cohort's marriages one year later (married in c+1, home set up in c)"
-reghdfe f1_d1m rent if s_t1 [aw = pop], absorb(`fe') vce(cluster metro)
+reghdfe f1_d1m `rents' if s_t1 [aw = pop], absorb(`fe') vce(cluster metro)
 
 tempname H
 postfile `H' str4 id str2 sec str10 dep str10 xvar str80 spec str5 coef double(b se p) ///
@@ -668,53 +724,53 @@ postfile `H' str4 id str2 sec str10 dep str10 xvar str80 spec str5 coef double(b
     double(fsF pbench) int(ylo yhi) using "`outdir'/ncm_results`tag'.dta", replace
 
 di as txt _n "U. The same year: does marrying at move-in fall as cohabiting rises?"
-_ratio p_mnew p_new rent, h(`H') id(U1) sec(U) absorb(`fe') w(pop) bench(-1) ///
+_ratio p_mnew p_new `rents', h(`H') id(U1) sec(U) absorb(`fe') w(pop) bench(-1) ///
     spec("Newlyweds who began living together in the year / new cohabitations")
-_ratio p_mboth p_both rent, h(`H') id(U2) sec(U) absorb(`fe') w(pop) bench(-1) ///
+_ratio p_mboth p_both `rents', h(`H') id(U2) sec(U) absorb(`fe') w(pop) bench(-1) ///
     spec("Newlyweds who both moved, different places / new couples who both moved")
-_ratio p_unew p_new rent, h(`H') id(U3) sec(U) absorb(`fe') w(pop) bench(1) ///
+_ratio p_unew p_new `rents', h(`H') id(U3) sec(U) absorb(`fe') w(pop) bench(1) ///
     spec("All who began living with a partner / new cohabitations")
-_ratio p_jboth p_both rent, h(`H') id(U4) sec(U) absorb(`fe') w(pop) bench(1) ///
+_ratio p_jboth p_both `rents', h(`H') id(U4) sec(U) absorb(`fe') w(pop) bench(1) ///
     spec("All who set up a home together, different places / new couples")
-_ratio p_mprior p_new rent, h(`H') id(U5) sec(U) absorb(`fe') w(pop) ///
+_ratio p_mprior p_new `rents', h(`H') id(U5) sec(U) absorb(`fe') w(pop) ///
     spec("Newlyweds who lived together a year before / new cohabitations")
-_ratio p_mall p_new rent, h(`H') id(U6) sec(U) absorb(`fe') w(pop) ///
+_ratio p_mall p_new `rents', h(`H') id(U6) sec(U) absorb(`fe') w(pop) ///
     spec("All newlyweds living with their spouse / new cohabitations")
 
 di as txt _n "T. One year later: couples who set up a home together in c, seen in c+1"
-_ratio f1_d1m p_both rent, h(`H') id(T1) sec(T) absorb(`fe') w(pop) bench(`qbar') ///
+_ratio f1_d1m p_both `rents', h(`H') id(T1) sec(T) absorb(`fe') w(pop) bench(`qbar') ///
     spec("c+1: married in the past year / new couples who both moved in c")
-_ratio f1_d1c p_both rent, h(`H') id(T2) sec(T) absorb(`fe') w(pop) bench(`cbar') ///
+_ratio f1_d1c p_both `rents', h(`H') id(T2) sec(T) absorb(`fe') w(pop) bench(`cbar') ///
     spec("c+1: still cohabiting / new couples who both moved in c")
-_ratio f1_d1t p_both rent, h(`H') id(T3) sec(T) absorb(`fe') w(pop) bench(`rbar') ///
+_ratio f1_d1t p_both `rents', h(`H') id(T3) sec(T) absorb(`fe') w(pop) bench(`rbar') ///
     spec("c+1: together in that home, T1 + T2 / new couples who both moved in c")
-_ratio f1_d1o p_both rent, h(`H') id(T4) sec(T) absorb(`fe') w(pop) ///
+_ratio f1_d1o p_both `rents', h(`H') id(T4) sec(T) absorb(`fe') w(pop) ///
     spec("c+1: married when they moved in (check on U2) / new couples in c")
-_ratio f1_d1m p_bany rent, h(`H') id(T5) sec(T) absorb(`fe') w(pop) bench(`qbar') ///
+_ratio f1_d1m p_bany `rents', h(`H') id(T5) sec(T) absorb(`fe') w(pop) bench(`qbar') ///
     spec("T1 / cohabiting couples who both moved in c, any origin")
-_ratio f1_d1t p_bany rent, h(`H') id(T6) sec(T) absorb(`fe') w(pop) bench(`rbar') ///
+_ratio f1_d1t p_bany `rents', h(`H') id(T6) sec(T) absorb(`fe') w(pop) bench(`rbar') ///
     spec("T3 / cohabiting couples who both moved in c, any origin")
-_ratio f1_d1m p_both rent rent_f1, h(`H') id(T7) sec(T) absorb(`fe') w(pop) bench(`qbar') ///
+_ratio f1_d1m p_both `rents' rent_f1, h(`H') id(T7) sec(T) absorb(`fe') w(pop) bench(`qbar') ///
     spec("T1, holding rent in c+1 fixed")
-_ratio f1_d1t p_both rent rent_f1, h(`H') id(T8) sec(T) absorb(`fe') w(pop) bench(`rbar') ///
+_ratio f1_d1t p_both `rents' rent_f1, h(`H') id(T8) sec(T) absorb(`fe') w(pop) bench(`rbar') ///
     spec("T3, holding rent in c+1 fixed")
 
 di as txt _n "M. Up to three years later"
-_ratio f1_mstay p_both rent, h(`H') id(M1) sec(M) absorb(`fe') w(pop) bench(`qbar') ///
+_ratio f1_mstay p_both `rents', h(`H') id(M1) sec(M) absorb(`fe') w(pop) bench(`qbar') ///
     spec("c+1: married after living in the home together / new couples in c")
-_ratio f2_mstay p_both rent, h(`H') id(M2) sec(M) absorb(`fe') w(pop) bench(`qbar') ///
+_ratio f2_mstay p_both `rents', h(`H') id(M2) sec(M) absorb(`fe') w(pop) bench(`qbar') ///
     spec("c+2: the same")
-_ratio f3_mstay p_both rent, h(`H') id(M3) sec(M) absorb(`fe') w(pop) bench(`qbar') ///
+_ratio f3_mstay p_both `rents', h(`H') id(M3) sec(M) absorb(`fe') w(pop) bench(`qbar') ///
     spec("c+3: the same")
-_ratio cum_mstay cum_both rent, h(`H') id(M4) sec(M) absorb(`fe') w(pop) bench(`qbar3') ///
+_ratio cum_mstay cum_both `rents', h(`H') id(M4) sec(M) absorb(`fe') w(pop) bench(`qbar3') ///
     spec("c+1 to c+3 summed / new couples in c to c+2 summed")
-_ratio f1_cstay p_both rent, h(`H') id(M5) sec(M) absorb(`fe') w(pop) bench(`cbar') ///
+_ratio f1_cstay p_both `rents', h(`H') id(M5) sec(M) absorb(`fe') w(pop) bench(`cbar') ///
     spec("c+1: cohabiting, both in the home a year before / new couples in c")
-_ratio f2_cstay p_both rent, h(`H') id(M6) sec(M) absorb(`fe') w(pop) ///
+_ratio f2_cstay p_both `rents', h(`H') id(M6) sec(M) absorb(`fe') w(pop) ///
     spec("c+2: the same")
-_ratio f3_cstay p_both rent, h(`H') id(M7) sec(M) absorb(`fe') w(pop) ///
+_ratio f3_cstay p_both `rents', h(`H') id(M7) sec(M) absorb(`fe') w(pop) ///
     spec("c+3: the same")
-_ratio cum_mall p_both rent, h(`H') id(M8) sec(M) absorb(`fe') w(pop) bench(`qbar3') ///
+_ratio cum_mall p_both `rents', h(`H') id(M8) sec(M) absorb(`fe') w(pop) bench(`qbar3') ///
     spec("All newlyweds, c to c+3 summed / new couples in c")
 postclose `H'
 
@@ -770,7 +826,8 @@ format b se expect mde bx sex theta bench %7.3f
 format p texp pbench %5.2f
 format fsF %5.1f
 format ymean %7.2f
-di as txt _n "A. Follow-up slopes: y on rent in c, per 1,000 people per log point."
+di as txt _n "A. Follow-up slopes: y on rent in c (rent in c-1 and c-2 held fixed), per 1,000"
+di as txt "people per log point."
 di as txt "ymean: mean of y. expect: the y slope the benchmark implies; texp = expect / se;"
 di as txt "mde = 2.8 x se, the smallest slope the row would detect 80% of the time."
 list id row b se p ymean bench expect texp mde, noobs abbreviate(8) sepby(sec)
@@ -780,8 +837,10 @@ di as txt "pbench: p-value of theta = bench."
 list id row bx sex fsF theta set95 bench pbench, noobs abbreviate(8) sepby(sec)
 
 di as txt _n "Reading the summary"
-di as txt "  Associations, not effects of rent. c: the year the couples moved in; rent: mean"
-di as txt "    of c-1 and c. Each partner aged `alo'-`ahi' counts once, in their own age group."
+di as txt "  Associations, not effects of rent. c: the year the couples moved in. Slopes are"
+di as txt "    on log rent in c, with rent in c-1 and c-2 held fixed, as in new_cohab_desc.do's"
+di as txt "    main results (rung 5). Each partner aged `alo'-`ahi' counts once, in their own"
+di as txt "    age group."
 di as txt "  U, same year. theta = -1 (U1, U2): each extra cohabiting couple replaces a"
 di as txt "    couple who would have married and moved in together; 0: none does."
 di as txt "    U3, U4: 1 = each extra cohabiting couple is an extra couple; 0 = none is."
@@ -795,6 +854,7 @@ di as txt "  texp well below 2: the row can't tell its benchmark from zero, what
 di as txt "  A set 'outside (lo, hi)' or 'every value': the first stage isn't significant"
 di as txt "    on that row's cells, so the data don't bound theta."
 di as txt "  ncm_cells`tag'.dta has every variable, so any row can be rerun by hand:"
-di as txt "    reghdfe y rent [controls] [aw = pop], absorb(`fe') vce(cluster metro)"
+di as txt "    reghdfe y `rents' [controls] [aw = pop], absorb(`fe') vce(cluster metro)"
+di as txt "    (the slope is the coefficient on rent_t)"
 di as txt _n "Finished " c(current_date) " " c(current_time)
 log close ncm
