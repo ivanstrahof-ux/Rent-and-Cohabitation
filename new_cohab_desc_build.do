@@ -6,10 +6,11 @@
 * Not a file to run on its own. new_cohab_desc.do includes it (its sections
 * 0-2a) with -include-, so it uses that file's settings: paths, sample years,
 * use2020, units (minshare, addmsa, remainders), pages, empages, mincell_all,
-* mincell_mkt, the ZORI files and rebuild. Each file is built once and then
-* reused; set rebuild = 1 in new_cohab_desc.do to rebuild them all (after
-* changing the extracts, crosswalks, minshare, addmsa or pages). Prices
-* (nc_fhfa) and ZORI (nc_zori) are rebuilt every run, which is quick.
+* mincell_mkt, migshare (section 1e), the ZORI files and rebuild. Each file
+* is built once and then reused; set rebuild = 1 in new_cohab_desc.do to
+* rebuild them all (after changing the extracts, crosswalks, minshare,
+* addmsa or pages). Prices (nc_fhfa) and ZORI (nc_zori) are rebuilt every
+* run, which is quick, and nc_smcells whenever migshare changes.
 *
 * Raw inputs, in root (the same as new_cohab.do)
 *   hextract   IPUMS USA household extract: year serial hhwt gq stateicp
@@ -40,14 +41,14 @@
 *      1c. Income by unit and year (the income rows)
 *      1d. Couples who both moved from different states (the 2012 geography
 *          check in new_cohab_desc_checks.do)
-*      1e. New cohabitations whose movers all moved within the state (the
-*          same-state rows)
+*      1e. New cohabitations whose movers all moved within the unit (the
+*          same-metro rows)
 *   2a. ACS rent indexes (lnR_all, idx2)
 *
 * Writes to outdir. Also built by new_cohab.do, so either file builds them
 * once: nc_cpuma_msa, nc_msa_titles, nc_metros, nc_metro_division,
 * nc_popcells, nc_hhmovedin, nc_employment, nc_rents. Built only here:
-* nc_plcells, nc_income, nc_stcells, nc_sscells. Rebuilt every run: nc_fhfa,
+* nc_plcells, nc_income, nc_stcells, nc_smcells. Rebuilt every run: nc_fhfa,
 * nc_zori.
 * (new_cohab.do also builds nc_persons, the stayers for its section B, in
 * its person pass; nothing here uses them.) Names end in 0010, or 0010r with
@@ -953,54 +954,145 @@ if _rc | `rebuild' == 1 {
 }
 
 *------------------------------------------------------------------------------
-* 1e. New cohabitations whose movers all moved within the state, by unit x
-*     year x single year of age (new_cohab_desc.do's same-state rows). A
-*     same-state mover lived elsewhere in the same state a year ago
-*     (MIGRATE1D 20-29); movers from another state or from abroad are left
-*     out. Same persons, filters and definitions as nc_popcells, so these are
-*     parts of n_one and n_both. Built once; set rebuild = 1 to rebuild.
-*       n_one_ss   people in new couples where one partner moved in, from
-*                  within the state
-*       n_both_ss  people in new couples where both moved, from different
-*                  places, both from within the state
+* 1e. New cohabitations whose movers all moved within the unit (the metro, or
+*     the state remainder), by unit x year x single year of age
+*     (new_cohab_desc.do's same-metro rows). Same persons, filters and
+*     definitions as nc_popcells, so these are parts of n_one and n_both.
+*       n_one_sm   people in new couples where one partner moved in, from
+*                  within the unit
+*       n_both_sm  people in new couples where both moved, from different
+*                  places, both from within the unit
+*     A mover's origin is known only as a migration PUMA (MIGPLAC1 state +
+*     MIGPUMA1; 2000-based MIGPUMAs before 2012, 2010-based from 2012),
+*     which doesn't nest in the units. So each MIGPUMA is placed in a unit
+*     from the extracts themselves: people who moved within their own MIGPUMA
+*     (MIGRATE1D 23; check the codes with -label list-) live in it now, so the
+*     weighted share of them in each unit, pooled over the years of a MIGPUMA
+*     vintage, says where the MIGPUMA's residents live. A MIGPUMA goes to the
+*     unit with the largest share if that share is at least migshare, and is
+*     left unplaced otherwise. A mover is from within the unit if they lived
+*     elsewhere in the US a year ago (MIGRATE1D 20-39, less 25: within the
+*     state, place unknown) in a MIGPUMA placed in the unit they live in now.
+*     Movers from unplaced MIGPUMAs, from abroad or from an unknown place
+*     count as from outside. Moves across a state line count when the unit
+*     spans states (New Jersey into the New York metro); with remainders = 1,
+*     a move within a state remainder counts as within the unit. Built once
+*     and rebuilt when migshare changes (it is stored in the file) or with
+*     rebuild = 1.
 *------------------------------------------------------------------------------
-capture confirm file "`outdir'/nc_sscells`tag'.dta"
-if _rc | `rebuild' == 1 {
-    di as txt _n "1e. New cohabitations with only same-state movers"
-    tempfile ssc
+local need `rebuild'
+capture confirm file "`outdir'/nc_smcells`tag'.dta"
+if _rc local need 1
+else {
+    capture use in 1 using "`outdir'/nc_smcells`tag'.dta", clear
+    if _rc local need 1
+    else {
+        local msold : char _dta[nc_migshare]
+        if "`msold'" != "`migshare'" local need 1
+    }
+}
+if `need' {
+    di as txt _n "1e. New cohabitations with only same-metro movers (migshare = `migshare')"
+    tempfile smw smr smmap smmapsp
+    local nw 0
     local k 0
     foreach f of local pextracts {
         local ++k
         di as txt "Reading `f' (" c(current_time) ")"
-        use year perwt gq age marst sploc cpuma0010 migrate1d migrate1d_sp migplac1 ///
+        use year perwt gq age relate marst sploc cpuma0010 migrate1d migrate1d_sp migplac1 ///
             migpuma1 migplac1_sp migpuma1_sp if inrange(year, `firstyear', `lastyear') ///
-            & inlist(gq, 1, 2, 5) & inrange(age, `alo', `ahi') using "`f'", clear
+            & inlist(gq, 1, 2, 5) & (inrange(age, `alo', `ahi') | relate == 1) using "`f'", clear
         if `use2020' == 0 drop if year == 2020
         merge m:1 cpuma0010 using "`outdir'/nc_metros`tag'.dta", keepusing(metro) ///
             keep(match) nogen
         drop if metro == .
         quietly {
-            * New couples, as in the person pass (section 1)
+            gen byte vint = year >= 2012                  // MIGPUMA vintage (2010-based from 2012)
+            * Where each MIGPUMA's residents live: those who moved within it
+            * (people aged `alo'-`ahi' and householders of any age, as read
+            * in the person pass)
+            count if migrate1d == 23
+            if r(N) > 0 {
+                preserve
+                    keep if migrate1d == 23
+                    collapse (sum) w = perwt, by(vint migplac1 migpuma1 metro)
+                    if `nw' append using `smw'
+                    save `smw', replace
+                restore
+                local nw 1
+            }
+            * New couples aged `alo'-`ahi', as in the person pass (section 1)
+            keep if inrange(age, `alo', `ahi')
             gen byte cohab    = sploc > 0 & marst > 2
             gen byte moved    = migrate1d    != 10
             gen byte moved_sp = migrate1d_sp != 10
             gen byte dorig    = migplac1 != migplac1_sp | migpuma1 != migpuma1_sp
             gen byte one_in   = cohab & (moved + moved_sp == 1)
             gen byte both_in  = cohab & moved & moved_sp & dorig
-            * Moved within the state: the person (ins), the partner (ins_sp)
-            gen byte ins      = inrange(migrate1d, 20, 29)
-            gen byte ins_sp   = inrange(migrate1d_sp, 20, 29)
-            gen double w_one_ss  = perwt * (one_in & ((moved & ins) | (moved_sp & ins_sp)))
-            gen double w_both_ss = perwt * (both_in & ins & ins_sp)
-            collapse (sum) n_one_ss = w_one_ss n_both_ss = w_both_ss, by(metro year age)
+            keep if one_in | both_in
+            keep year vint metro age perwt one_in both_in moved moved_sp migrate1d migrate1d_sp ///
+                migplac1 migpuma1 migplac1_sp migpuma1_sp
+            if `k' > 1 append using `smr'
+            save `smr', replace
         }
-        if `k' > 1 append using `ssc'
-        save `ssc', replace
     }
-    label var n_one_ss  "Weighted people in new couples where one partner moved in, from within the state"
-    label var n_both_ss "Weighted people in new couples where both moved from different places in the state"
-    compress
-    save "`outdir'/nc_sscells`tag'.dta", replace
+    if !`nw' {
+        di as txt "No one has MIGRATE1D 23 (moved within their own migration PUMA), so MIGPUMAs"
+        di as txt "can't be placed in units: no same-metro rows. Check the codes with -label list-."
+        capture erase "`outdir'/nc_smcells`tag'.dta"
+    }
+    else {
+        * Each MIGPUMA's unit: the one with the largest share of its
+        * residents, if that share is at least migshare
+        use `smw', clear
+        collapse (sum) w, by(vint migplac1 migpuma1 metro)
+        bysort vint migplac1 migpuma1: egen double wt = total(w)
+        gen double msh = w / wt
+        bysort vint migplac1 migpuma1 (msh): keep if _n == _N
+        gen byte placed = msh >= `migshare'
+        label var vint   "MIGPUMA vintage (1 = 2010-based, from 2012)"
+        label var placed "Largest share in one unit >= `migshare'"
+        di as txt "MIGPUMAs placed in a unit, by vintage:"
+        tabulate vint placed
+        keep if placed
+        rename metro ounit
+        keep vint migplac1 migpuma1 ounit
+        save `smmap'
+        rename (migplac1 migpuma1 ounit) (migplac1_sp migpuma1_sp ounit_sp)
+        save `smmapsp'
+
+        * Each new cohabitant's origin unit, and their partner's
+        use `smr', clear
+        merge m:1 vint migplac1 migpuma1 using `smmap', keep(master match) nogen
+        merge m:1 vint migplac1_sp migpuma1_sp using `smmapsp', keep(master match) nogen
+        quietly {
+            * Moved from elsewhere in the US, from a known MIGPUMA
+            gen byte us     = inrange(migrate1d, 20, 39) & migrate1d != 25
+            gen byte us_sp  = inrange(migrate1d_sp, 20, 39) & migrate1d_sp != 25
+            * ... placed in the unit they live in now
+            gen byte inu    = us    & ounit    == metro
+            gen byte inu_sp = us_sp & ounit_sp == metro
+            gen double w_one_sm  = perwt * (one_in & ((moved & inu) | (moved_sp & inu_sp)))
+            gen double w_both_sm = perwt * (both_in & inu & inu_sp)
+            summarize perwt if moved & us, meanonly
+            local d0 = r(sum)
+            summarize perwt if moved & us & ounit < ., meanonly
+            local d1 = r(sum)
+            summarize perwt if moved & inu, meanonly
+            local d2 = r(sum)
+        }
+        if `d0' > 0 & `d0' < . {
+            di as txt "New cohabitants who moved from elsewhere in the US (a known MIGPUMA), weighted:"
+            di as txt "  from a placed MIGPUMA " as res %5.1f 100 * `d1' / `d0' as txt "%, from within"
+            di as txt "  the unit they live in now " as res %5.1f 100 * `d2' / `d0' as txt "%"
+        }
+        collapse (sum) n_one_sm = w_one_sm n_both_sm = w_both_sm, by(metro year age)
+        label var n_one_sm  "Weighted people in new couples where one partner moved in, from within the unit"
+        label var n_both_sm "Weighted people in new couples where both moved from different places in the unit"
+        char _dta[nc_migshare] `migshare'
+        compress
+        save "`outdir'/nc_smcells`tag'.dta", replace
+    }
 }
 
 *==============================================================================

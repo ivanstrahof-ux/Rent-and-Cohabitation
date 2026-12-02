@@ -49,7 +49,7 @@ new_cohab.do" part of its header.
    tenure.
 
    **Rent form (`rentform`).** Every regression in the full tables (main,
-   alt, income, moves and same-state rows, and so the headline table) uses
+   alt, income, moves and same-metro rows, and so the headline table) uses
    the rent regressors `rentform` picks, always with the same ladder and on
    the same cells (rent in t, t-1 and t-2), so the forms differ only in the
    regressors:
@@ -75,7 +75,7 @@ new_cohab.do" part of its header.
    moves with the year kept; a `levels` run on the same cells shows how much
    belongs to that year itself. Rung 5 with `rentform = t` has the
    fixed effects of the checks' levels rows (without vintage effects), but
-   on the cells with rent in all three years. Income in the income and ssi
+   on the cells with rent in all three years. Income in the income and smi
    rows stays the log level in year t whatever `rentform` is.
 
    **Single-rent regressions in `new_cohab_desc_checks.do`** (its base rows
@@ -153,13 +153,32 @@ new_cohab.do" part of its header.
    income. They run on the main results' cells that have income, so each row
    compares with the same rung of `main<o><r>`.
 
-8. **Same-state movers** (the ss rows): h_new, h_one and h_both counting
-   only new couples whose movers all moved within the state (hs_new,
-   hs_one, hs_both), to see whether the rent association comes from local
-   moves rather than moves from other states or abroad. Only rung 5 of the
-   ladder, with rent in t, t-1 and t-2 (`ss<o>5`, compared with
-   `main<o>5`) and with log income in year t added (`ssi<o>5`, compared
-   with the income rows' rung 5).
+8. **Same-metro movers** (the sm rows; they replace the same-state rows):
+   h_new, h_one and h_both counting only new couples whose movers all moved
+   within the unit (hm_new, hm_one, hm_both): the same metro, or for a state
+   remainder the same remainder. They show whether the rent association
+   comes from moves within the local housing market rather than from other
+   metros, the rest of the state, other states or abroad. Only rung 5 of the
+   ladder, with rent in t, t-1 and t-2 (`sm<o>5`, compared with `main<o>5`)
+   and with log income in year t added (`smi<o>5`, compared with the income
+   rows' rung 5).
+
+   A mover's origin is known only as a migration PUMA (MIGPLAC1 state +
+   MIGPUMA1, 2000-based before 2012 and 2010-based from 2012), which doesn't
+   nest in the units. `new_cohab_desc_build.do` (section 1e, `nc_smcells`)
+   places each MIGPUMA in a unit using the extracts themselves. People who
+   moved within their own MIGPUMA (MIGRATE1D 23) live in it now, so the
+   weighted share of them in each unit, pooled over a MIGPUMA vintage, says
+   where the MIGPUMA's residents live. A MIGPUMA goes to the unit with the
+   largest share if that share is at least `migshare` (0.75 by default), and
+   is left unplaced otherwise. A mover counts as from within the unit if they
+   lived elsewhere in the US a year ago (MIGRATE1D 20-39, less 25) in a
+   MIGPUMA placed in the unit they live in now. Moves across a state line
+   count when the metro spans states. Movers from unplaced MIGPUMAs, from
+   abroad or from an unknown place count as from outside, so the same-metro
+   outcomes are lower bounds. The build prints how many MIGPUMAs were placed
+   and what share of new cohabitants' moves came from a placed MIGPUMA.
+   `nc_smcells` is rebuilt whenever `migshare` changes.
 
 9. **Robustness checks are in `new_cohab_desc_checks.do`**, run after
    `new_cohab_desc.do`: coverage of the rent measures, rent growth over each
