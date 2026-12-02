@@ -114,7 +114,8 @@
 *        income    Rent relative to income: the main results' specification
 *                  and ladder with log income in year t added (inc)
 *        moves     Comparison with other moves: the main results' specification
-*                  and ladder for pb_new, pb_mar and pb_sin (mov)
+*                  and ladder for pb_new, pb_mar and pb_sin (mov), and with log
+*                  income added (movi)
 *        samemetro Same-metro movers: h_new, h_one and h_both counting only
 *                  movers from within the unit, at rung 5 (sm), and with log
 *                  income added (smi)
@@ -189,7 +190,7 @@ local rentform   levels              // the rent regressors of every row in this
                                      //   in t only; t1 = log rent in t-1 only. Same cells (rent in
                                      //   t, t-1 and t-2) whichever it is. new_cohab_desc_checks.do
                                      //   doesn't use it
-local incmeas    lnW                 // income rows and smi (year t): lnW (median INCWAGE of 18-44 year olds with
+local incmeas    lnW                 // income, movi and smi rows (year t): lnW (median INCWAGE of 18-44 year olds with
                                      //   wages) or lnI (median INCTOT, total personal income)
 local vintfe     0                   // 1 = unit x age x MIGPUMA-vintage FE (and their counterpart
                                      //   in differences) in new_cohab_desc_checks.do; the ladder
@@ -1234,9 +1235,17 @@ quietly {
     *          t, t-1 and t-2 (mv_t is the key row). With rentform = diff,
     *          two rows: mv_d1 and mv_d2, its changes; with t or t1, one:
     *          mv_t or mv_t1
+    *   movi<j><o><r>  the same with log income in year t added (linc, as in
+    *          the income rows; needs income data): one more row, coef linc.
+    *          Compare el across the three outcomes here too: with income held
+    *          fixed, does pb_new still rise with rent faster than pb_mar and
+    *          pb_sin, or did high-rent years only look like high-mobility
+    *          years because they were high-income years?
     *   sample   msample (_lsamp): measure j's ladder cells with all three
     *            outcomes, the same cells in every rung and outcome. For the
     *            main measure, the main results' cells that nc_plcells covers.
+    *            movi: msamplei, msample's cells that also have income (the
+    *            same cells if income covers them all)
     *   weights  people (pop);  SEs clustered by unit
     *------------------------------------------------------------------------------
     local pys pb_new pb_mar pb_sin
@@ -1261,7 +1270,7 @@ quietly {
         local j 0
         foreach r of local cmpr {
             local ++j
-            foreach v in mv_t mv_t1 mv_t2 mv_d1 mv_d2 msample {
+            foreach v in mv_t mv_t1 mv_t2 mv_d1 mv_d2 msample msamplei {
                 capture drop `v'
             }
             gen double mv_t  = `r'_l0
@@ -1279,8 +1288,23 @@ quietly {
                         absorb(`lad`rg'') w(pop) rent(`r') xsd spec("`y': `ladlab`rg''")
                 }
             }
+            * The same with log income in year t held fixed (movi rows)
+            if `doinc' {
+                _lsamp msamplei, rent(`r') need(`pys' linc)
+                `sh' di as txt _n "  `r' + log income"
+                local o 0
+                foreach y of local pys {
+                    local ++o
+                    forvalues rg = 1/5 {
+                        `sh' _fp `y' `mrents' linc if msamplei, h(`H') id(movi`j'`o'`rg') ///
+                            sec(moves) absorb(`lad`rg'') w(pop) rent(`r') xsd ///
+                            spec("`y' + log income: `ladlab`rg''")
+                    }
+                }
+            }
         }
-        foreach v in mv_t mv_t1 mv_t2 mv_d1 mv_d2 msample {
+        if !`doinc' noisily di as txt "Moves rows with log income (movi) skipped: no income data."
+        foreach v in mv_t mv_t1 mv_t2 mv_d1 mv_d2 msample msamplei {
             capture drop `v'
         }
     }
@@ -1398,7 +1422,7 @@ quietly {
         as txt " cells, " as res `m_nu' as txt " units, outcome years " as res "`m_y0'-`m_y1'" ///
         as txt "."
     noi di as txt "Other rent measures: `others'."
-    noi di as txt "Income in the income rows: `incnote'."
+    noi di as txt "Income in the income, movi and smi rows: `incnote'."
     noi di as txt "All " as res `nrows' as txt " results rows are in `outdir'/ncd_results`tag'.csv (and .dta)."
 
     *--------------------------------------------------------------------------
@@ -1456,6 +1480,15 @@ quietly {
                 _hl `++k' mov1`o'5, grp(Moves) coef(mv_`s') lab("`y' (per 1,000 people): `hl_`s''")
             }
         }
+        * Moves inc: the same with log income held fixed
+        local o 0
+        foreach y in pb_new pb_mar pb_sin {
+            local ++o
+            foreach s of local rsfx {
+                _hl `++k' movi1`o'5, grp(Moves inc) coef(mv_`s') ///
+                    lab("`y', income held fixed: `hl_`s''")
+            }
+        }
         keep if row < .
         sort row
         format b se %8.2f
@@ -1497,7 +1530,7 @@ quietly {
         noi di as txt "    (rentform = diff): the levels regression with its three rent coefficients"
         noi di as txt "    forced to sum to zero. Every rung is in the Main results table below."
     }
-    noi di as txt "  Tenure, Same metro, Income and Moves: the same regression and rung."
+    noi di as txt "  Tenure, Same metro, Income, Moves and Moves inc: the same regression and rung."
     noi di as txt "  Both moved (h_both): both partners moved, from different places. One partner"
     noi di as txt "    moved in (h_one): one moved into the other's home."
     noi di as txt "  Same metro: h_new, h_one and h_both counting only new couples whose movers"
@@ -1509,6 +1542,8 @@ quietly {
     noi di as txt "  Moves: per 1,000 people (weights: people), so compare el, not b: new"
     noi di as txt "    cohabitants (pb_new), married couples relocating together (pb_mar), singles"
     noi di as txt "    from another state or abroad (pb_sin)."
+    noi di as txt "  Moves inc: the Moves regressions with log `inclab'"
+    noi di as txt "    (year t) added. Compare el across pb_new, pb_mar and pb_sin as in Moves."
     noi di as txt "  Robustness checks (coverage, growth, timing, spec, vintage, noise, age,"
     noi di as txt "    demand): run new_cohab_desc_checks.do after this file."
 
@@ -1581,17 +1616,26 @@ quietly {
     * Comparison with other moves: one table per rent measure and outcome
     count if sec == "moves"
     if r(N) > 0 {
-        noi di as txt _n "COMPARISON WITH OTHER MOVES: per 1,000 people aged `alo'-`ahi' (weights: people);"
-        noi di as txt "columns (1)-(5) are rungs 1-5. Compare el across the three outcomes."
+        noi di as txt _n "COMPARISON WITH OTHER MOVES: per 1,000 people aged `alo'-`ahi' (weights: people)."
+        noi di as txt "Compare el across the three outcomes. For each rent measure: rung 5 side by side,"
+        noi di as txt "without and with log income (`inclab', year t);"
+        noi di as txt "then each outcome along the ladder (columns (1)-(5) are rungs 1-5), without and"
+        noi di as txt "then with log income."
         local j 0
         foreach r of local cmpr {
             local ++j
+            noi _rtab, ids(mov`j'15 mov`j'25 mov`j'35 movi`j'15 movi`j'25 movi`j'35) ///
+                coefs(`mrents' linc) heads(pb_new pb_mar pb_sin pb_new pb_mar pb_sin) ///
+                title("Rung 5, rent `r': (1)-(3) mov`j'<o>5, (4)-(6) + log income, movi`j'<o>5")
             local o 0
             foreach y in pb_new pb_mar pb_sin {
                 local ++o
                 noi _rtab, ids(mov`j'`o'1 mov`j'`o'2 mov`j'`o'3 mov`j'`o'4 mov`j'`o'5) ///
                     coefs(`mrents') ///
                     title("`y' (per 1,000 people), rent `r' (ids mov`j'`o'1-mov`j'`o'5)")
+                noi _rtab, ids(movi`j'`o'1 movi`j'`o'2 movi`j'`o'3 movi`j'`o'4 movi`j'`o'5) ///
+                    coefs(`mrents' linc) ///
+                    title("`y' + log income (per 1,000 people), rent `r' (ids movi`j'`o'1-movi`j'`o'5)")
             }
         }
     }
@@ -1677,7 +1721,10 @@ quietly {
     noi di as txt "  Comparison with other moves: compare el across the three outcomes in the"
     noi di as txt "    same rung. If new cohabitants' el is above married couples relocating"
     noi di as txt "    together and single arrivals, high-rent years aren't just high-mobility"
-    noi di as txt "    years for everyone."
+    noi di as txt "    years for everyone. With log income held fixed (movi rows, columns (4)-(6)"
+    noi di as txt "    of each rung-5 table): if pb_new's el stays above the other two, the gap"
+    noi di as txt "    isn't because high-rent years are high-income years, when more people of"
+    noi di as txt "    every kind move; if the gap closes, it was."
     noi di as txt "  Same-metro movers: compare each column's el with the same outcome in"
     noi di as txt "    column (5) of the main results (or of the income tables for (4)-(6)); the"
     noi di as txt "    table after it lines them up. For each coefficient, elsm close to elall"

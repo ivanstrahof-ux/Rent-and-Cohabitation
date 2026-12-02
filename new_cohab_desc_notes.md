@@ -146,6 +146,17 @@ new_cohab.do" part of its header.
    their elasticities: new cohabitants rising with rent faster than the
    other two says high-rent years aren't just high-mobility years.
 
+   **With income held fixed** (the movi rows, `movi<j><o><r>`): the same
+   regressions with log median income in year t added (`linc`, as in the
+   income rows; `incmeas` picks wage or total income), on the mov rows'
+   cells that have income. They ask whether `pb_new` still rises with rent
+   faster than `pb_mar` and `pb_sin` once income is held fixed, or whether
+   the gap came from high-rent years being high-income years, when more
+   people of every kind move. Section 4 shows, for each rent measure, rung 5
+   side by side (columns 1-3 without income, 4-6 with), then each outcome's
+   ladder without and with income. The headline adds rung 5 for the main
+   measure as "Moves inc". Skipped without income data.
+
 7. **Rent relative to income** (the inc rows, `inc<o><r>`): the main
    results' specification and ladder (rent in t, t-1 and t-2, five rungs)
    with log median personal income in year t (wage or total income,
