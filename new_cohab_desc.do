@@ -22,6 +22,18 @@
 *   hm_new, hm_one, hm_both  h_new, h_one and h_both counting only new couples
 *            whose movers all moved within the unit: the same metro, or for a
 *            state remainder the same remainder (the same-metro rows)
+*   h_amb    ambiguous movers (same-metro rows): unmarried couples who both
+*            moved, from the same MIGPUMA within the unit, per 1,000 at risk:
+*            existing couples relocating together, or new couples who were
+*            neighbors a year ago
+*   m_amb    married people (spouse present) who didn't marry in the past 12
+*            months and both moved, from the same MIGPUMA within the unit, per
+*            1,000 such married people: the relocation rate of existing
+*            married couples (MARRINYR, ACS 2008 on). Each spouse counts once,
+*            in their own age group, as in every outcome here.
+*   h_amb_rel  expected relocations inside h_amb: m_amb x existing cohabitors
+*            (not in a new couple) / people at risk
+*   h_amb_nb   h_amb - h_amb_rel: the new neighbor couples inside h_amb
 *
 * Specification. One observation is a unit (metro or state remainder) x year
 * x age group cell. Weighted by people at risk and clustered by unit unless
@@ -118,7 +130,9 @@
 *                  income added (movi)
 *        samemetro Same-metro movers: h_new, h_one and h_both counting only
 *                  movers from within the unit, at rung 5 (sm), and with log
-*                  income added (smi)
+*                  income added (smi); and the ambiguous movers (h_amb, with
+*                  m_amb alongside it and h_amb split into expected
+*                  relocations and new neighbor couples) the same way
 *      Each group's comment block in section 3 says what its id digits
 *      mean. main's regressions are saved with the helper _post, the others
 *      run with _fp.
@@ -147,6 +161,9 @@ local sfx        "0010"
 local hextract   "usa_00598.dta"     // IPUMS USA household extract
 local pextracts  usa_00593.dta usa_00594.dta usa_00595.dta usa_00596.dta usa_00597.dta
                                      // person extracts: 2006-08, 2009-11, 2012-14, 2015-17, 2018-21
+local msupp      ""                  // only if the person extracts lack MARRINYR (m_amb, ACS 2008
+                                     //   on): a separate extract with it, as in
+                                     //   new_cohab_marriage.do (needs pernum in the person extracts)
 local hpi_file   "hpi_at_cbsa.xlsx"  // FHFA annual CBSA index (required; prices enter spec1)
 local hpi_rem    "hpi_at_nonmetro.xls"   // FHFA State Nonmetropolitan Areas (optional)
 local xw_msa     "MSA2013_PUMA2010_crosswalk.xlsx"          // Census crosswalk (optional; ZORI needs it)
@@ -848,21 +865,31 @@ quietly {
     }
     capture confirm file "`outdir'/nc_smcells`tag'.dta"
     local hassmc = _rc == 0
+    local hasmar 0
     if `hassmc' {
         merge 1:1 metro year age using "`outdir'/nc_smcells`tag'.dta", ///
-            keepusing(n_one_sm n_both_sm) keep(master match) nogen
-        * nc_smcells holds only the cells with a new couple: zero elsewhere
-        replace n_one_sm  = 0 if n_one_sm  == .
-        replace n_both_sm = 0 if n_both_sm == .
+            keepusing(n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old) ///
+            keep(master match) nogen
+        * nc_smcells holds every cell with people in it; zero in any other
+        foreach v in n_one_sm n_both_sm n_amb_sm n_coh_old {
+            replace `v' = 0 if `v' == .
+        }
+        * m_amb's counts need MARRINYR (ACS 2008 on): missing without it
+        count if n_marold > 0 & n_marold < .
+        local hasmar = r(N) > 0
     }
     else {
-        gen double n_one_sm  = .
-        gen double n_both_sm = .
+        foreach v in n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old {
+            gen double `v' = .
+        }
     }
     _agegrp "`agecuts'"
     keep if agegrp < .
     collapse (sum) pop n_single n_one n_both n_amb n_new_r n_new_o n_mar n_sin n_one_sm ///
-        n_both_sm nobs, by(metro year agegrp)
+        n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old nobs, by(metro year agegrp)
+    * collapse turns missing into 0: MARRINYR starts in 2008
+    replace n_marold  = . if year < 2008 | !`hasmar'
+    replace n_mamb_sm = . if year < 2008 | !`hasmar'
     gen double n_new   = n_one + n_both
     gen double atrisk  = n_single + n_new
     gen double h_one   = 1000 * n_one   / atrisk
@@ -898,6 +925,34 @@ quietly {
     label var hm_one  "Per 1,000 at risk: one partner moved in, from within the unit"
     label var hm_both "Per 1,000 at risk: both moved, from different places within the unit"
     label var hm_new  "Per 1,000 at risk: hm_one + hm_both (only same-metro movers)"
+    * Ambiguous movers (the same-metro rows; new_cohab_desc_build.do, section
+    * 1e). Each person counts once, in their own age group, aged `alo'-`ahi',
+    * in every count:
+    *   h_amb      unmarried couples who both moved from the same MIGPUMA,
+    *              placed in the unit, per 1,000 at risk (the denominator of
+    *              hm_new, so the two add up): existing couples relocating
+    *              together, or new couples who were neighbors a year ago
+    *   m_amb      married people (spouse present) who didn't marry in the
+    *              past 12 months and both moved from the same MIGPUMA in the
+    *              unit, per 1,000 married people (spouse present) who didn't
+    *              marry in the past 12 months: the relocation rate of
+    *              existing married couples (ACS 2008 on)
+    *   h_amb_rel  the relocations m_amb's rate implies for the existing
+    *              cohabitors (not in a new couple), per 1,000 at risk:
+    *              (m_amb / 1,000) x n_coh_old, per 1,000 at risk
+    *   h_amb_nb   h_amb - h_amb_rel: the new neighbor couples inside h_amb.
+    *              Not bounded at 0: a cell with fewer same-MIGPUMA cohabitors
+    *              than m_amb implies has a negative value
+    gen double h_amb     = 1000 * n_amb_sm  / atrisk   if `hassmc'
+    gen double m_amb     = 1000 * n_mamb_sm / n_marold if `hassmc' & n_marold > 0 & n_marold < .
+    gen double h_amb_rel = m_amb * n_coh_old / atrisk
+    gen double h_amb_nb  = h_amb - h_amb_rel
+    label var h_amb     "Per 1,000 at risk: cohabitants, both moved from the same MIGPUMA in the unit"
+    label var m_amb     "Per 1,000 married (not in past year): both moved from one MIGPUMA in the unit"
+    label var h_amb_rel "Per 1,000 at risk: expected relocations, m_amb x existing cohabitors"
+    label var h_amb_nb  "Per 1,000 at risk: h_amb - h_amb_rel (new neighbor couples)"
+    label var n_marold  "Weighted married people, spouse present, who didn't marry in the past year"
+    label var n_coh_old "Weighted cohabitants not in a new couple (existing cohabitors)"
     merge m:1 metro using "`outdir'/nc_metro_division`tag'.dta", keepusing(division) ///
         keep(match) nogen
     merge m:1 metro year using "`outdir'/ncd_exposures`tag'.dta", keep(master match) nogen
@@ -1342,6 +1397,35 @@ quietly {
     * income row on the same cells. Weights people at risk; SEs clustered by
     * unit. The same-metro outcomes are smaller, so compare elasticities (el),
     * not b.
+    *
+    * Ambiguous movers. Unmarried couples who both moved from the same MIGPUMA
+    * aren't counted as new couples: they may be an existing couple relocating
+    * together, or two people who lived near each other (in the same MIGPUMA)
+    * and moved in together. Within the unit:
+    *   sm45  h_amb      both moved from the same MIGPUMA in the unit, per 1,000
+    *                    at risk (weights: people at risk)
+    *   sm55  m_amb      married couples relocating together the same way, per
+    *                    1,000 married people (spouse present) who didn't marry
+    *                    in the past 12 months (weights: those married people):
+    *                    how often existing couples relocate within the unit
+    *   sm65  h_amb_rel  m_amb's rate times the existing cohabitors (not in a new
+    *                    couple), per 1,000 at risk: the relocations h_amb would
+    *                    hold if cohabiting couples relocated like married ones
+    *   sm75  h_amb_nb   h_amb - h_amb_rel: the new neighbor couples inside h_amb
+    *   smi45-smi75      the same + log income in year t
+    * If h_amb's el is close to m_amb's, h_amb moves with rent the way local
+    * relocation of existing couples does; if it is above, the extra comes
+    * from couples forming. h_amb = h_amb_rel + h_amb_nb in every cell, and the
+    * three run on the same cells, weights and regressors, so their b add up:
+    * b(h_amb) = b(h_amb_rel) + b(h_amb_nb). h_amb_rel's slope carries m_amb's
+    * slope and that of the existing cohabitors relative to people at risk.
+    * Cohabiting couples rent more than married ones of the same age, and
+    * renters move more, so h_amb_rel may understate their relocations and
+    * h_amb_nb overstate the new neighbor couples. m_amb needs MARRINYR, asked
+    * from ACS 2008, so all four run on amsample (and amsamplei): cells with
+    * all four outcomes (2008 on), less rung-5 singletons; h_amb loses 2007
+    * so that it compares with m_amb on the same cells. Without MARRINYR only
+    * h_amb runs (sm45, smi45), on every cell with it.
     *------------------------------------------------------------------------------
     local dosm 0
     capture confirm variable hm_new
@@ -1377,6 +1461,43 @@ quietly {
             }
         }
         else noisily di as txt "Same-metro rows with log income (smi) skipped: no income data."
+
+        * Ambiguous movers: h_amb, m_amb, h_amb_rel, h_amb_nb (ids sm45-sm75,
+        * smi45-smi75), on the same cells; each weighted by its denominator
+        local domar 0
+        quietly count if m_amb < . & lsample
+        if r(N) > 0 local domar 1
+        if `domar' {
+            local amy h_amb m_amb h_amb_rel h_amb_nb
+        }
+        else {
+            local amy h_amb
+            noisily di as txt "Ambiguous-mover rows m_amb, h_amb_rel and h_amb_nb skipped: they need MARRINYR"
+            noisily di as txt "(ACS 2008 on) in every person extract, or from msupp (see the settings)."
+        }
+        foreach v in amsample amsamplei {
+            capture drop `v'
+        }
+        _lsamp amsample, rent(`mainrent') need(`amy')
+        local o 3
+        foreach y of local amy {
+            local ++o
+            local wy atrisk
+            if "`y'" == "m_amb" local wy n_marold
+            `sh' _fp `y' `rents' if amsample, `ps' id(sm`o'5) absorb(`lad5') ///
+                w(`wy') spec("`y': `ladlab5'")
+        }
+        if `doinc' {
+            _lsamp amsamplei, rent(`mainrent') need(`amy' linc)
+            local o 3
+            foreach y of local amy {
+                local ++o
+                local wy atrisk
+                if "`y'" == "m_amb" local wy n_marold
+                `sh' _fp `y' `rents' linc if amsamplei, `ps' id(smi`o'5) ///
+                    absorb(`lad5') w(`wy') spec("`y' + log income: `ladlab5'")
+            }
+        }
     }
     postclose `H'
 }   // end of section 3's quietly block
@@ -1464,6 +1585,16 @@ quietly {
                     lab("`y', same-metro movers only: `hl_`s''")
             }
         }
+        * Ambiguous: rung 5, h_amb next to m_amb, and the new neighbor couples
+        * inside h_amb (h_amb_nb), each rent coefficient
+        foreach o in 4 5 7 {
+            if `o' == 4 local yl "h_amb, same-MIGPUMA cohabitors"
+            if `o' == 5 local yl "m_amb, married couples relocating"
+            if `o' == 7 local yl "h_amb_nb, new neighbor couples"
+            foreach s of local rsfx {
+                _hl `++k' sm`o'5, grp(Ambiguous) coef(rent_`s') lab("`yl': `hl_`s''")
+            }
+        }
         * Income: rung 5 with log income held fixed, each rent coefficient
         local o 0
         foreach y in h_new h_one h_both {
@@ -1530,13 +1661,22 @@ quietly {
         noi di as txt "    (rentform = diff): the levels regression with its three rent coefficients"
         noi di as txt "    forced to sum to zero. Every rung is in the Main results table below."
     }
-    noi di as txt "  Tenure, Same metro, Income, Moves and Moves inc: the same regression and rung."
+    noi di as txt "  Tenure, Same metro, Ambiguous, Income, Moves and Moves inc: the same regression"
+    noi di as txt "    and rung."
     noi di as txt "  Both moved (h_both): both partners moved, from different places. One partner"
     noi di as txt "    moved in (h_one): one moved into the other's home."
     noi di as txt "  Same metro: h_new, h_one and h_both counting only new couples whose movers"
     noi di as txt "    all moved within the unit (hm_new, hm_one, hm_both): the same metro, or"
     noi di as txt "    for a state remainder the same remainder. Their means are smaller, so"
     noi di as txt "    compare el, not b, with the Main rows."
+    noi di as txt "  Ambiguous: unmarried couples who both moved from the same MIGPUMA in the"
+    noi di as txt "    unit (h_amb, per 1,000 at risk): existing couples relocating together, or"
+    noi di as txt "    new couples who were neighbors. m_amb: married couples relocating the same"
+    noi di as txt "    way, per 1,000 married people (spouse present) who didn't marry in the past"
+    noi di as txt "    12 months (weights: those people; ACS 2008 on). h_amb_nb: h_amb less the"
+    noi di as txt "    relocations m_amb's rate implies for existing cohabitors, the new neighbor"
+    noi di as txt "    couples. All on the same cells (2008 on). h_amb's el close to m_amb's:"
+    noi di as txt "    h_amb moves with rent like local relocation."
     noi di as txt "  Income held fixed: Main's regression with log `inclab'"
     noi di as txt "    (year t) added, i.e. rent rising relative to income."
     noi di as txt "  Moves: per 1,000 people (weights: people), so compare el, not b: new"
@@ -1652,7 +1792,7 @@ quietly {
             title("Same-metro movers (per 1,000 at risk; ids sm15-sm35, smi15-smi35)")
     }
 
-    count if sec == "samemetro"
+    count if sec == "samemetro" & substr(dep, 1, 3) == "hm_"
     if r(N) > 0 {
         noi di as txt _n "Same-metro movers against every mover, coefficient by coefficient. sm: the"
         noi di as txt "same-metro rows above; all: the same regression counting every mover (main<o>5"
@@ -1663,6 +1803,8 @@ quietly {
             gen str3 grp = ""
             replace grp = "rnt" if sec == "main" | (sec == "samemetro" & substr(id, 1, 3) != "smi")
             replace grp = "inc" if sec == "income" | (sec == "samemetro" & substr(id, 1, 3) == "smi")
+            * Only hm_new, hm_one and hm_both have an every-mover counterpart
+            replace grp = "" if sec == "samemetro" & substr(dep, 1, 3) != "hm_"
             keep if grp != "" & substr(id, -1, 1) == "5"
             gen str10 base = subinstr(dep, "hm_", "h_", 1)
             gen str3 g = cond(sec == "samemetro", "sm", "all")
@@ -1677,6 +1819,52 @@ quietly {
             format elall elsm psm share %6.3f
             noi list id dep coef ball seall elall bsm sesm psm elsm share, noobs abbreviate(8) ///
                 sepby(id)
+        restore
+    }
+
+    * Ambiguous movers: one table, rung 5, with and without log income
+    count if inlist(id, "sm45", "smi45")
+    if r(N) > 0 {
+        noi di as txt _n "AMBIGUOUS MOVERS: unmarried couples who both moved from the same MIGPUMA in the"
+        noi di as txt "unit (h_amb, per 1,000 at risk); married couples who didn't marry in the past 12"
+        noi di as txt "months relocating the same way (m_amb, per 1,000 such married people, spouse"
+        noi di as txt "present; weights: those people; ACS 2008 on); the relocations m_amb implies for"
+        noi di as txt "existing cohabitors (h_amb_rel) and the rest of h_amb, the new neighbor couples"
+        noi di as txt "(h_amb_nb), both per 1,000 at risk. Rung 5, all on the same cells. Columns"
+        noi di as txt "(1)-(4): `rflab'; (5)-(8): + log income."
+        noi _rtab, ids(sm45 sm55 sm65 sm75 smi45 smi55 smi65 smi75) coefs(`rents' linc) ///
+            heads(h_amb m_amb h_amb_rel h_amb_nb h_amb m_amb h_amb_rel h_amb_nb) ///
+            title("Ambiguous movers (ids sm45-sm75, smi45-smi75)")
+    }
+
+    count if inlist(id, "sm55", "smi55")
+    if r(N) > 0 {
+        noi di as txt _n "h_amb against m_amb, coefficient by coefficient (rung 5, the same cells)."
+        noi di as txt "el = b / mean; se_el = SE / mean; gap = el_h - el_m (h_amb less m_amb). h_amb's"
+        noi di as txt "slope bh = brel (expected relocations, h_amb_rel) + bnb (new neighbor couples,"
+        noi di as txt "h_amb_nb). share = mean of h_amb_nb / mean of h_amb: the part of h_amb"
+        noi di as txt "estimated to be new neighbor couples."
+        preserve
+            keep if inlist(id, "sm45", "sm55", "sm65", "sm75", "smi45", "smi55", "smi65", "smi75")
+            gen str3 grp = cond(substr(id, 1, 3) == "smi", "inc", "rnt")
+            gen str3 g = ""
+            replace g = "h"   if dep == "h_amb"
+            replace g = "m"   if dep == "m_amb"
+            replace g = "rel" if dep == "h_amb_rel"
+            replace g = "nb"  if dep == "h_amb_nb"
+            gen double sel = se / ymean
+            gen long seq = _n
+            keep grp coef g b el sel ymean seq
+            reshape wide b el sel ymean seq, i(grp coef) j(g) string
+            gen double gap   = elh - elm
+            gen double share = ymeannb / ymeanh
+            gen str12 regr = cond(grp == "inc", "+ log income", "rent only")
+            sort seqh
+            rename (elh selh elm selm) (el_h se_el_h el_m se_el_m)
+            format bh brel bnb %8.2f
+            format el_h se_el_h el_m se_el_m gap share %6.3f
+            noi list regr coef el_h se_el_h el_m se_el_m gap bh brel bnb share, noobs ///
+                abbreviate(8) sepby(regr)
         restore
     }
 
@@ -1734,6 +1922,16 @@ quietly {
     noi di as txt "    jobs more than rents. share is the part of each outcome that same-metro"
     noi di as txt "    movers make up. Movers whose origin can't be placed in a unit (see"
     noi di as txt "    migshare) count as from outside, so share is a lower bound."
+    noi di as txt "  Ambiguous movers: compare h_amb's el with m_amb's, coefficient by"
+    noi di as txt "    coefficient (the table after it lines them up). Close: h_amb moves with"
+    noi di as txt "    rent like married couples relocating within the unit, so its response looks"
+    noi di as txt "    like local relocation. Above: the extra points to couples forming among"
+    noi di as txt "    neighbors. bh = brel + bnb exactly (same cells, weights and regressors), so"
+    noi di as txt "    bnb is the part of h_amb's slope left after the relocations m_amb implies;"
+    noi di as txt "    brel carries m_amb's slope and that of the existing cohabitors relative to"
+    noi di as txt "    people at risk. Cohabiting couples rent more than married ones and renters"
+    noi di as txt "    move more, so brel may understate their relocations and bnb overstate the"
+    noi di as txt "    new neighbor couples. If h_amb_nb's mean is near 0, read its b, not its el."
     noi di as txt "  ncd_cells`tag'.dta holds every variable used here, so any row can be rerun"
     noi di as txt "    by hand with its reghdfe line (the main results are written out in section 3;"
     noi di as txt "    for the others see _fp in the Programs section)."
