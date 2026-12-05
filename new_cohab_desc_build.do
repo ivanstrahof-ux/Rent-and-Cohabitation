@@ -6,11 +6,12 @@
 * Not a file to run on its own. new_cohab_desc.do includes it (its sections
 * 0-2a) with -include-, so it uses that file's settings: paths, sample years,
 * use2020, units (minshare, addmsa, remainders), pages, empages, mincell_all,
-* mincell_mkt, migshare (section 1e), the ZORI files and rebuild. Each file
-* is built once and then reused; set rebuild = 1 in new_cohab_desc.do to
-* rebuild them all (after changing the extracts, crosswalks, minshare,
-* addmsa or pages). Prices (nc_fhfa) and ZORI (nc_zori) are rebuilt every
-* run, which is quick, and nc_smcells whenever migshare changes.
+* mincell_mkt, migshare and msupp (section 1e), the ZORI files and rebuild.
+* Each file is built once and then reused; set rebuild = 1 in
+* new_cohab_desc.do to rebuild them all (after changing the extracts,
+* crosswalks, minshare, addmsa or pages). Prices (nc_fhfa) and ZORI (nc_zori)
+* are rebuilt every run, which is quick, and nc_smcells whenever migshare or
+* where MARRINYR comes from changes.
 *
 * Raw inputs, in root (the same as new_cohab.do)
 *   hextract   IPUMS USA household extract: year serial hhwt gq stateicp
@@ -19,9 +20,13 @@
 *              sploc relate cpuma0010 migrate1d migrate1d_sp migplac1
 *              migpuma1 migplac1_sp migpuma1_sp; optional: incwage ind1990
 *              (Bartik shock, employment rate), movedin (idx2), incwage and
-*              inctot (income rows)
+*              inctot (income rows), marrinyr (m_amb in the same-metro rows,
+*              ACS 2008 on)
 *   hpi_file   FHFA annual CBSA index (sheet "cbsa", data from row 7)
 * Optional
+*   msupp      only if the person extracts lack MARRINYR: a separate extract
+*              with year serial pernum marrinyr (as in new_cohab_marriage.do);
+*              the person extracts then need pernum
 *   hpi_rem    FHFA State Nonmetropolitan Areas, all-transactions index, as
 *              downloaded (.xls, .xlsx or .csv): the header row is found
 *              automatically and quarters are averaged
@@ -41,8 +46,9 @@
 *      1c. Income by unit and year (the income rows)
 *      1d. Couples who both moved from different states (the 2012 geography
 *          check in new_cohab_desc_checks.do)
-*      1e. New cohabitations whose movers all moved within the unit (the
-*          same-metro rows)
+*      1e. New cohabitations whose movers all moved within the unit, and
+*          couples who both moved from the same MIGPUMA within it, cohabiting
+*          and married (the same-metro rows)
 *   2a. ACS rent indexes (lnR_all, idx2)
 *
 * Writes to outdir. Also built by new_cohab.do, so either file builds them
@@ -954,14 +960,32 @@ if _rc | `rebuild' == 1 {
 }
 
 *------------------------------------------------------------------------------
-* 1e. New cohabitations whose movers all moved within the unit (the metro, or
-*     the state remainder), by unit x year x single year of age
-*     (new_cohab_desc.do's same-metro rows). Same persons, filters and
-*     definitions as nc_popcells, so these are parts of n_one and n_both.
+* 1e. Same-metro movers, by unit x year x single year of age
+*     (new_cohab_desc.do's same-metro rows). Same persons (aged `alo'-`ahi'),
+*     filters and definitions as nc_popcells, so n_one_sm, n_both_sm and
+*     n_amb_sm are parts of n_one, n_both and n_amb. Each person counts once,
+*     in their own age group, in every count here.
 *       n_one_sm   people in new couples where one partner moved in, from
 *                  within the unit
 *       n_both_sm  people in new couples where both moved, from different
 *                  places, both from within the unit
+*       n_amb_sm   people living with an unmarried partner, both of whom moved
+*                  from the same MIGPUMA, placed in the unit (h_amb): existing
+*                  couples relocating together, or new couples who lived in
+*                  the same MIGPUMA a year ago
+*       n_mamb_sm  married people living with their spouse who didn't marry in
+*                  the past 12 months (MARRINYR = 1), both of whom moved from
+*                  the same MIGPUMA, placed in the unit: m_amb's numerator,
+*                  married couples relocating together within the unit
+*       n_marold   married people living with their spouse who didn't marry in
+*                  the past 12 months: m_amb's denominator, the existing
+*                  married couples (as wedold in new_cohab_marriage.do)
+*       n_coh_old  people living with an unmarried partner who aren't in a new
+*                  couple (neither n_one nor n_both): the existing cohabitors,
+*                  whom m_amb's relocation rate is applied to
+*     n_mamb_sm and n_marold need MARRINYR, asked from ACS 2008: missing before
+*     2008, and in every year without MARRINYR (it comes from every person
+*     extract or else from msupp, merged on year serial pernum).
 *     A mover's origin is known only as a migration PUMA (MIGPLAC1 state +
 *     MIGPUMA1; 2000-based MIGPUMAs before 2012, 2010-based from 2012),
 *     which doesn't nest in the units. So each MIGPUMA is placed in a unit
@@ -977,9 +1001,39 @@ if _rc | `rebuild' == 1 {
 *     count as from outside. Moves across a state line count when the unit
 *     spans states (New Jersey into the New York metro); with remainders = 1,
 *     a move within a state remainder counts as within the unit. Built once
-*     and rebuilt when migshare changes (it is stored in the file) or with
-*     rebuild = 1.
+*     and rebuilt when migshare or the source of MARRINYR changes (both are
+*     stored in the file), when the file lacks any of the counts above, or
+*     with rebuild = 1.
 *------------------------------------------------------------------------------
+* Where MARRINYR comes from (smmsrc, stored in the file): every person
+* extract ("extracts"), msupp (its name) or nowhere ("none")
+local smmsrc extracts
+local smhaspn 1
+foreach f of local pextracts {
+    quietly describe using "`f'", varlist
+    local vl `r(varlist)'
+    local okm : list posof "marrinyr" in vl
+    if !`okm' local smmsrc none
+    local okp : list posof "pernum" in vl
+    if !`okp' local smhaspn 0
+}
+if "`smmsrc'" == "none" & "`msupp'" != "" {
+    capture confirm file "`msupp'"
+    if _rc {
+        di as txt "1e. msupp (`msupp') not found in root: no m_amb."
+    }
+    else if !`smhaspn' {
+        di as txt "1e. Merging msupp (`msupp') needs pernum in every person extract: no m_amb."
+    }
+    else {
+        quietly describe using "`msupp'", varlist
+        local vl `r(varlist)'
+        local mv year serial pernum marrinyr
+        local mv : list mv - vl
+        if "`mv'" != "" di as txt "1e. `msupp' has no `mv': no m_amb."
+        else local smmsrc `msupp'
+    }
+}
 local need `rebuild'
 capture confirm file "`outdir'/nc_smcells`tag'.dta"
 if _rc local need 1
@@ -988,21 +1042,53 @@ else {
     if _rc local need 1
     else {
         local msold : char _dta[nc_migshare]
-        if "`msold'" != "`migshare'" local need 1
+        local mrold : char _dta[nc_marsrc]
+        if "`msold'" != "`migshare'" | "`mrold'" != "`smmsrc'" local need 1
+        capture confirm variable n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old
+        if _rc local need 1
     }
 }
 if `need' {
-    di as txt _n "1e. New cohabitations with only same-metro movers (migshare = `migshare')"
-    tempfile smw smr smmap smmapsp
+    di as txt _n "1e. Same-metro movers (migshare = `migshare'; MARRINYR from: `smmsrc')"
+    tempfile smw smr smstk smc smmap smmapsp msup
+    * smmuse: 1 = MARRINYR in the person extracts, 2 = from msupp, 0 = none.
+    * smxv: what to read for it from each person extract
+    local smmuse 0
+    local smxv
+    if "`smmsrc'" == "extracts" {
+        local smmuse 1
+        local smxv marrinyr
+    }
+    else if "`smmsrc'" != "none" {
+        use year serial pernum marrinyr if year >= 2008 using "`smmsrc'", clear
+        capture isid year serial pernum
+        if _rc {
+            di as txt "1e. year, serial and pernum don't identify people in `smmsrc': no m_amb."
+        }
+        else {
+            save `msup'
+            local smmuse 2
+            local smxv serial pernum
+        }
+    }
     local nw 0
     local k 0
+    local mw0 0
+    local mw1 0
+    local mw2 0
     foreach f of local pextracts {
         local ++k
         di as txt "Reading `f' (" c(current_time) ")"
         use year perwt gq age relate marst sploc cpuma0010 migrate1d migrate1d_sp migplac1 ///
-            migpuma1 migplac1_sp migpuma1_sp if inrange(year, `firstyear', `lastyear') ///
+            migpuma1 migplac1_sp migpuma1_sp `smxv' if inrange(year, `firstyear', `lastyear') ///
             & inlist(gq, 1, 2, 5) & (inrange(age, `alo', `ahi') | relate == 1) using "`f'", clear
         if `use2020' == 0 drop if year == 2020
+        if `smmuse' == 2 {
+            quietly merge 1:1 year serial pernum using `msup', keep(master match) gen(_mm)
+            quietly count if _mm == 1 & year >= 2008 & inrange(age, `alo', `ahi')
+            if r(N) > 0 di as txt "  " r(N) " people aged `alo'-`ahi' from 2008 on are not in `smmsrc'"
+            drop _mm serial pernum
+        }
         merge m:1 cpuma0010 using "`outdir'/nc_metros`tag'.dta", keepusing(metro) ///
             keep(match) nogen
         drop if metro == .
@@ -1021,7 +1107,7 @@ if `need' {
                 restore
                 local nw 1
             }
-            * New couples aged `alo'-`ahi', as in the person pass (section 1)
+            * Couples aged `alo'-`ahi', as in the person pass (section 1)
             keep if inrange(age, `alo', `ahi')
             gen byte cohab    = sploc > 0 & marst > 2
             gen byte moved    = migrate1d    != 10
@@ -1029,11 +1115,48 @@ if `need' {
             gen byte dorig    = migplac1 != migplac1_sp | migpuma1 != migpuma1_sp
             gen byte one_in   = cohab & (moved + moved_sp == 1)
             gen byte both_in  = cohab & moved & moved_sp & dorig
-            keep if one_in | both_in
-            keep year vint metro age perwt one_in both_in moved moved_sp migrate1d migrate1d_sp ///
-                migplac1 migpuma1 migplac1_sp migpuma1_sp
+            gen byte amb      = cohab & moved & moved_sp & !dorig       // both moved, same MIGPUMA
+            * Married, spouse present, married more than 12 months ago (MARRINYR
+            * 1 = no, 2 = yes, asked from 2008), and those of them who both
+            * moved from the same MIGPUMA: married couples relocating together
+            gen byte mar      = sploc > 0 & marst == 1
+            if `smmuse' gen byte marold = mar & year >= 2008 & marrinyr == 1
+            else        gen byte marold = 0
+            gen byte mamb     = marold & moved & moved_sp & !dorig
+            if `smmuse' {
+                summarize perwt if mar & year >= 2008, meanonly
+                local mw0 = `mw0' + r(sum)
+                summarize perwt if marold, meanonly
+                local mw1 = `mw1' + r(sum)
+                summarize perwt if mar & year >= 2008 & marrinyr == 2, meanonly
+                local mw2 = `mw2' + r(sum)
+            }
+            * The stocks, in every cell: existing cohabitors (not in a new
+            * couple) and married people who didn't marry in the past 12 months
+            preserve
+                gen double w_cohold = perwt * (cohab & !one_in & !both_in)
+                gen double w_marold = perwt * marold
+                collapse (sum) n_coh_old = w_cohold n_marold = w_marold, by(metro year age)
+                if `k' > 1 append using `smstk'
+                save `smstk', replace
+            restore
+            * The movers whose origin is needed
+            keep if one_in | both_in | amb | mamb
+            keep year vint metro age perwt one_in both_in amb mamb moved moved_sp migrate1d ///
+                migrate1d_sp migplac1 migpuma1 migplac1_sp migpuma1_sp
             if `k' > 1 append using `smr'
             save `smr', replace
+        }
+    }
+    if `smmuse' {
+        if `mw0' > 0 {
+            di as txt "Married people living with their spouse, ages `alo'-`ahi', 2008 on (weighted):"
+            di as txt "  married in the past 12 months (MARRINYR 2) " as res %5.1f 100 * `mw2' / `mw0' ///
+                as txt "%, longer ago (1) " as res %5.1f 100 * `mw1' / `mw0' as txt "%"
+        }
+        if `mw1' == 0 {
+            di as txt "No married people with MARRINYR = 1 (married longer ago), so m_amb is missing."
+            di as txt "Check the codes with -label list-."
         }
     }
     if !`nw' {
@@ -1061,7 +1184,7 @@ if `need' {
         rename (migplac1 migpuma1 ounit) (migplac1_sp migpuma1_sp ounit_sp)
         save `smmapsp'
 
-        * Each new cohabitant's origin unit, and their partner's
+        * Each mover's origin unit, and their partner's or spouse's
         use `smr', clear
         merge m:1 vint migplac1 migpuma1 using `smmap', keep(master match) nogen
         merge m:1 vint migplac1_sp migpuma1_sp using `smmapsp', keep(master match) nogen
@@ -1072,24 +1195,64 @@ if `need' {
             * ... placed in the unit they live in now
             gen byte inu    = us    & ounit    == metro
             gen byte inu_sp = us_sp & ounit_sp == metro
+            gen byte newc   = one_in | both_in
             gen double w_one_sm  = perwt * (one_in & ((moved & inu) | (moved_sp & inu_sp)))
             gen double w_both_sm = perwt * (both_in & inu & inu_sp)
-            summarize perwt if moved & us, meanonly
+            gen double w_amb_sm  = perwt * (amb  & inu & inu_sp)
+            gen double w_mamb_sm = perwt * (mamb & inu & inu_sp)
+            summarize perwt if newc & moved & us, meanonly
             local d0 = r(sum)
-            summarize perwt if moved & us & ounit < ., meanonly
+            summarize perwt if newc & moved & us & ounit < ., meanonly
             local d1 = r(sum)
-            summarize perwt if moved & inu, meanonly
+            summarize perwt if newc & moved & inu, meanonly
             local d2 = r(sum)
+            summarize perwt if amb & us & us_sp, meanonly
+            local a0 = r(sum)
+            summarize perwt if amb & inu & inu_sp, meanonly
+            local a1 = r(sum)
+            summarize perwt if mamb & us & us_sp, meanonly
+            local b0 = r(sum)
+            summarize perwt if mamb & inu & inu_sp, meanonly
+            local b1 = r(sum)
         }
         if `d0' > 0 & `d0' < . {
             di as txt "New cohabitants who moved from elsewhere in the US (a known MIGPUMA), weighted:"
             di as txt "  from a placed MIGPUMA " as res %5.1f 100 * `d1' / `d0' as txt "%, from within"
             di as txt "  the unit they live in now " as res %5.1f 100 * `d2' / `d0' as txt "%"
         }
-        collapse (sum) n_one_sm = w_one_sm n_both_sm = w_both_sm, by(metro year age)
+        if `a0' > 0 & `a0' < . {
+            di as txt "Cohabitants who both moved from the same MIGPUMA in the US, weighted: from"
+            di as txt "  within the unit they live in now (h_amb) " as res %5.1f 100 * `a1' / `a0' ///
+                as txt "%"
+        }
+        if `b0' > 0 & `b0' < . {
+            di as txt "Married people (not newlyweds) who both moved from the same MIGPUMA in the US,"
+            di as txt "  weighted: from within the unit they live in now (m_amb) " ///
+                as res %5.1f 100 * `b1' / `b0' as txt "%"
+        }
+        collapse (sum) n_one_sm = w_one_sm n_both_sm = w_both_sm n_amb_sm = w_amb_sm ///
+            n_mamb_sm = w_mamb_sm, by(metro year age)
+        save `smc'
+        * Every cell with people in it (the stocks), with zero movers where
+        * there are none
+        use `smstk', clear
+        collapse (sum) n_coh_old n_marold, by(metro year age)
+        merge 1:1 metro year age using `smc', nogen
+        foreach v in n_one_sm n_both_sm n_amb_sm n_mamb_sm n_coh_old n_marold {
+            quietly replace `v' = 0 if `v' == .
+        }
+        * MARRINYR is asked from 2008: no married counts before 2008, or
+        * without MARRINYR
+        quietly replace n_marold  = . if year < 2008 | !`smmuse'
+        quietly replace n_mamb_sm = . if year < 2008 | !`smmuse'
         label var n_one_sm  "Weighted people in new couples where one partner moved in, from within the unit"
         label var n_both_sm "Weighted people in new couples where both moved from different places in the unit"
+        label var n_amb_sm  "Weighted cohabitants, both moved from the same MIGPUMA, placed in the unit"
+        label var n_mamb_sm "Weighted married (not in past year), both moved from one MIGPUMA in the unit"
+        label var n_marold  "Weighted married people, spouse present, who didn't marry in the past year"
+        label var n_coh_old "Weighted cohabitants not in a new couple (existing cohabitors)"
         char _dta[nc_migshare] `migshare'
+        char _dta[nc_marsrc] `smmsrc'
         compress
         save "`outdir'/nc_smcells`tag'.dta", replace
     }

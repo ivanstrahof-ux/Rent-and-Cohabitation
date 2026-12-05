@@ -189,7 +189,45 @@ new_cohab.do" part of its header.
    abroad or from an unknown place count as from outside, so the same-metro
    outcomes are lower bounds. The build prints how many MIGPUMAs were placed
    and what share of new cohabitants' moves came from a placed MIGPUMA.
-   `nc_smcells` is rebuilt whenever `migshare` changes.
+   `nc_smcells` is rebuilt whenever `migshare` or the source of MARRINYR
+   changes, or when it lacks any of the counts it should hold.
+
+   **Ambiguous movers** (`sm45`-`sm75`, and `smi45`-`smi75` with log income;
+   all rung 5 with `rentform`'s rent regressors). Unmarried couples who both
+   moved from the same MIGPUMA aren't counted as new couples: they may be an
+   existing couple relocating together, or two people who lived in the same
+   MIGPUMA a year ago and moved in together. Four outcomes, for moves within
+   the unit only (the shared MIGPUMA is placed in the unit they live in now):
+
+   | id | outcome | definition | weights |
+   |---|---|---|---|
+   | sm45 | `h_amb` | unmarried couples who both moved from the same MIGPUMA in the unit, per 1,000 at risk | people at risk |
+   | sm55 | `m_amb` | married people (spouse present) who didn't marry in the past 12 months (MARRINYR = 1) and both moved from the same MIGPUMA in the unit, per 1,000 married people (spouse present) who didn't marry in the past 12 months: the relocation rate of existing married couples | those married people |
+   | sm65 | `h_amb_rel` | `m_amb` / 1,000 x existing cohabitors (cohabitors not in a new couple), per 1,000 at risk: the relocations `h_amb` would hold if cohabiting couples relocated like married ones | people at risk |
+   | sm75 | `h_amb_nb` | `h_amb` - `h_amb_rel`: the new neighbor couples inside `h_amb` (can be negative in a cell) | people at risk |
+
+   Every count, in every group, counts each person once, in their own age
+   group, aged 18-44: each partner in `h_amb`, each spouse in `m_amb`'s
+   numerator and denominator, each cohabitor in the stock. `h_amb` shares
+   `hm_new`'s denominator, so `h_amb_nb` adds to it directly.
+
+   If `h_amb`'s elasticity is close to `m_amb`'s, `h_amb` moves with rent the
+   way local relocation of existing couples does; above it, the extra points
+   to couples forming among neighbors. `h_amb = h_amb_rel + h_amb_nb` in every
+   cell and the three share cells, weights and regressors, so their slopes add
+   up exactly. `h_amb_rel`'s slope carries `m_amb`'s and that of the stock of
+   existing cohabitors relative to people at risk. Cohabiting couples rent
+   more than married couples of the same age, and renters move more, so
+   `h_amb_rel` may understate their relocations (and `h_amb_nb` overstate the
+   new neighbor couples). Section 4 lines up `h_amb` and `m_amb` coefficient
+   by coefficient (el, its SE, the gap) with the split of `h_amb`'s slope and
+   the share of `h_amb` estimated to be new neighbor couples.
+
+   MARRINYR is asked from ACS 2008, so all four run on the cells with all four
+   outcomes (2008 on, less rung-5 singletons): `h_amb` loses 2007 so that it
+   compares with `m_amb` on the same cells. MARRINYR comes from every person
+   extract or, failing that, from `msupp` (as in `new_cohab_marriage.do`).
+   Without it only `h_amb` runs.
 
 9. **Robustness checks are in `new_cohab_desc_checks.do`**, run after
    `new_cohab_desc.do`: coverage of the rent measures, rent growth over each
