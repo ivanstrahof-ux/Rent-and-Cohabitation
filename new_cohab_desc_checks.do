@@ -10,12 +10,14 @@
 * ncd_cells, so both files always describe the same cells. To change any of
 * those, change new_cohab_desc.do, rerun it, then rerun this file.
 *   ncd_cells      unit x year x age group cells: outcomes, rents, prices,
-*                  fdmain-year differences, fixed-effect groups
+*                  fdmain-year differences, fixed-effect groups, and the
+*                  Bartik shock and employment rate (demand rows; built in
+*                  new_cohab_desc.do's section 2b from nc_employment, when
+*                  every person extract has ind1990 and incwage)
 *   ncd_exposures  unit x year panel: rents in t-2 to t+2, the renter
 *                  households behind them (large units) and idx2's sampling
 *                  variance (noise rows)
 *   nc_popcells    in-migration (demand rows)
-*   nc_employment  Bartik shock and employment rate (demand rows; optional)
 *   nc_stcells     couples who both moved from different states (vintage
 *                  rows; optional)
 * (the nc_ files are built by new_cohab_desc_build.do, which
@@ -396,9 +398,11 @@ end
 
 *==============================================================================
 * 1. Variables only the checks use
-*    1a. Bartik shock and employment rate (year t), from nc_employment (built
-*        in new_cohab_desc_build.do's person pass when every extract has
-*        ind1990 and incwage)
+*    1a. Bartik shock and employment rate (year t): in ncd_cells (bartik_l0,
+*        emprate), built in new_cohab_desc.do's section 2b from nc_employment
+*        (new_cohab_desc_build.do's person pass, when every extract has
+*        ind1990 and incwage). new_cohab_desc.do's income, movi and smi rows
+*        use the same Bartik shock with ctlset = inc bartik.
 *    1b. In-migration: share of people `alo'-`ahi' who lived in another state
 *        or abroad a year ago (year t). A rough proxy for arrivals: moves
 *        between states inside a metro count too.
@@ -409,33 +413,17 @@ end
 *    definition doesn't depend on MIGPUMAs (vintage rows).
 *==============================================================================
 di as txt _n "{hline 78}" _n "1. Variables for the checks" _n "{hline 78}"
-* 1a. Bartik shock and employment rate
-capture confirm file "`outdir'/nc_employment`tag'.dta"
-local hasemp = _rc == 0
-if `hasemp' {
-    use "`outdir'/nc_employment`tag'.dta", clear
-    * Each unit's 2006-08 industry mix
-    preserve
-        keep if inrange(year, 2006, 2008)
-        collapse (sum) emp, by(metro indg)
-        bysort metro: egen double tot = total(emp)
-        gen double sh = emp / tot
-        keep metro indg sh
-        tempfile shares
-        save `shares'
-    restore
-    * Leave-one-out national employment by industry, log change since 2006-08
-    bysort year indg: egen double natE = total(emp)
-    gen double lnL = ln(natE - emp)
-    bysort metro indg: egen double lnL0 = mean(cond(inrange(year, 2006, 2008), lnL, .))
-    merge m:1 metro indg using `shares', keep(master match) nogen
-    replace sh = 0 if sh == .
-    gen double part = sh * (lnL - lnL0)
-    collapse (sum) bartik = part (mean) emprate, by(metro year)
-    label var bartik  "Bartik: predicted log employment change since 2006-08 (leave-one-out)"
-    label var emprate "Share of 25-44 year olds with wage income in the past 12 months"
-    tempfile bk
-    save `bk'
+* 1a. Bartik shock and employment rate: already in ncd_cells, if
+* new_cohab_desc.do built them (bartik is added to the cells below)
+quietly describe using "`outdir'/ncd_cells`tag'.dta", varlist
+local cvl `r(varlist)'
+local hasbk : list posof "bartik_l0" in cvl
+local hasem : list posof "emprate" in cvl
+local hasemp = `hasbk' > 0 & `hasem' > 0
+if !`hasemp' {
+    di as txt "ncd_cells`tag'.dta has no Bartik shock or employment rate: the demand rows use inmig"
+    di as txt "only. They need nc_employment (ind1990 and incwage in every person extract);"
+    di as txt "rerun new_cohab_desc.do, which adds them to the cells (section 2b)."
 }
 
 * 1b. In-migration
@@ -486,7 +474,10 @@ else di as txt "No nc_stcells (new_cohab_desc_build.do, section 1d): no hu_bst i
 * The cells, with all of the above
 use "`outdir'/ncd_cells`tag'.dta", clear
 merge m:1 metro using `big', keep(master match) nogen
-if `hasemp' merge m:1 metro year using `bk', keep(master match) nogen
+if `hasemp' {
+    gen double bartik = bartik_l0
+    label var bartik "Bartik: predicted log employment change since 2006-08 (leave-one-out), year t"
+}
 merge m:1 metro year using `im', keep(master match) nogen
 if `hasstc' {
     merge 1:1 metro year agegrp using `stc', keep(master match) nogen
