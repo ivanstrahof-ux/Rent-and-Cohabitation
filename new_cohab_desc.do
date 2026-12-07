@@ -64,6 +64,12 @@
 *                  h[u,t,a] = b lnR[u,t-1] + FE + e   (t1)
 *                again on the same cells, so b also carries rent in the
 *                years left out, as far as it moves with the year kept.
+*   Controls     The income, movi and smi rows add log income in year t;
+*                with ctlset = inc bartik, also the Bartik shock in t and t-1
+*                (predicted log employment change since 2006-08 from the
+*                unit's 2006-08 industry mix and national growth by
+*                industry, the unit left out; section 2b). Those rows run on
+*                the same cells under either setting.
 *   Checks       new_cohab_desc_checks.do: one rent regressor (year t or the
 *                mean of t-1 and t: rtime), in levels
 *                h[u,t,a] = b lnR[u,t] + FE(unit x age [x MIGPUMA vintage])
@@ -115,7 +121,8 @@
 *
 * Sections
 *   0-2a. Input files (new_cohab_desc_build.do)
-*   2b. Exposures: a unit x year panel of rents, prices, ZORI and income
+*   2b. Exposures: a unit x year panel of rents, prices, ZORI, income, the
+*       Bartik shock and the employment rate
 *   3. Analysis, in five groups of results. Each group's name is the sec
 *      variable in ncd_results, and its row ids start with the prefix shown:
 *        main      Main results: rent in t, t-1 and t-2 along a fixed-effects
@@ -124,13 +131,15 @@
 *        altrent   New couples by tenure (h_new_r, h_new_o): the main results'
 *                  specification and ladder, for every rent measure (alt)
 *        income    Rent relative to income: the main results' specification
-*                  and ladder with log income in year t added (inc)
+*                  and ladder with log income in year t added (inc), and the
+*                  Bartik shock with ctlset = inc bartik
 *        moves     Comparison with other moves: the main results' specification
 *                  and ladder for pb_new, pb_mar and pb_sin (mov), and with log
-*                  income added (movi)
+*                  income (and the Bartik shock, by ctlset) added (movi)
 *        samemetro Same-metro movers: h_new, h_one and h_both counting only
 *                  movers from within the unit, at rung 5 (sm), and with log
-*                  income added (smi); and the ambiguous movers (h_amb, with
+*                  income (and the Bartik shock, by ctlset) added (smi); and
+*                  the ambiguous movers (h_amb, with
 *                  m_amb alongside it and h_amb split into expected
 *                  relocations and new neighbor couples) the same way
 *      Each group's comment block in section 3 says what its id digits
@@ -209,6 +218,12 @@ local rentform   levels              // the rent regressors of every row in this
                                      //   doesn't use it
 local incmeas    lnW                 // income, movi and smi rows (year t): lnW (median INCWAGE of 18-44 year olds with
                                      //   wages) or lnI (median INCTOT, total personal income)
+local ctlset     inc                 // what the income, movi and smi rows hold fixed: inc = log
+                                     //   income in year t; inc bartik = log income and the Bartik
+                                     //   shock in t and t-1 (predicted employment growth from each
+                                     //   unit's industry mix, section 2b). Those rows run on the same
+                                     //   cells either way (cells with the Bartik shock, when it is
+                                     //   built), so a run with each setting compares like for like
 local vintfe     0                   // 1 = unit x age x MIGPUMA-vintage FE (and their counterpart
                                      //   in differences) in new_cohab_desc_checks.do; the ladder
                                      //   here never has vintage effects
@@ -288,6 +303,15 @@ if !inlist("`incmeas'", "lnW", "lnI") {
     di as error "incmeas must be lnW (wage income) or lnI (total personal income)"
     exit 198
 }
+local ctlset : list retokenize ctlset
+if !inlist("`ctlset'", "inc", "inc bartik") {
+    di as error "ctlset must be inc or inc bartik"
+    exit 198
+}
+* usebk: the income, movi and smi rows also hold the Bartik shock fixed (set
+* to 0 in section 3 if it has no data). Their labels (ctlsp in specs and
+* titles, hflab in the headline, ctlnote in the notes) are set there too.
+local usebk = "`ctlset'" == "inc bartik"
 if !inlist("`display'", "brief", "full") {
     di as error "display must be brief or full"
     exit 198
@@ -363,9 +387,10 @@ end
 * (unit x age and division x year x age effects) would drop as singletons,
 * repeated until none are left. Every rung then runs on the same cells, so
 * the coefficients change along the ladder only because the fixed effects
-* do. need() lists other regressors that must be there too (log income in
-* the income rows). Keeps the sort order (and so the xtset panel).
-*     _lsamp newvar, rent(lnR_all) [need(linc)]
+* do. need() lists other regressors that must be there too (log income and,
+* when it is built, the Bartik shock in the income, movi and smi rows).
+* Keeps the sort order (and so the xtset panel).
+*     _lsamp newvar, rent(lnR_all) [need(linc bartik_t bartik_t1)]
 capture program drop _lsamp
 program define _lsamp, sortpreserve
     syntax newvarname, RENT(string) [NEED(varlist numeric)]
@@ -567,7 +592,8 @@ end
 * outcome years. Rent coefficients (names ending in _t, _t1, _t2) are
 * labelled "Log rent, year t" etc., changes in rent (_d1, _d2, with rentform
 * = diff) "Log rent, t minus t-1" and "Log rent, t-1 minus t-2"; linc "Log
-* income, year t". Inside a
+* income, year t"; bartik_t and bartik_t1 "Bartik shock, year t" and "year
+* t-1" (ctlset = inc bartik). Inside a
 * quietly block, call it with noi: a noisily inside a program can't undo a
 * quietly from outside it, so without noi nothing is shown.
 *     noi _rtab, ids(main11 main12 main13 main14 main15) coefs(rent_t rent_t1 rent_t2) ///
@@ -638,6 +664,8 @@ program define _rtab
             if regexm("`c'", "_d1$") local lab "Log rent, t minus t-1"
             if regexm("`c'", "_d2$") local lab "Log rent, t-1 minus t-2"
             if "`c'" == "linc" local lab "Log income, year t"
+            if "`c'" == "bartik_t"  local lab "Bartik shock, year t"
+            if "`c'" == "bartik_t1" local lab "Bartik shock, year t-1"
             forvalues j = 1/`nc' {
                 local id : word `j' of `ids'
                 foreach v in b se p el {
@@ -729,8 +757,61 @@ include "`build'"
 *    in new_cohab_desc_checks.do _l0, _l1, _f1 and _f2). Also the
 *    renter households behind the ACS indexes (nR_all, n2) and idx2's
 *    sampling variance (v2), which that file's large-unit and noise rows use.
+*    And the Bartik shock in t and t-1 (bartik_l0, bartik_l1) and the
+*    employment rate (emprate, year t), built below from nc_employment: the
+*    income, movi and smi rows use the Bartik shock with ctlset = inc bartik,
+*    and new_cohab_desc_checks.do's local demand rows use both.
 *==============================================================================
 di as txt _n "{hline 78}" _n "2b. Exposures" _n "{hline 78}"
+* Bartik shock and employment rate by unit and year, from nc_employment
+* (new_cohab_desc_build.do's person pass; built only when every person
+* extract has ind1990 and incwage):
+*   bartik   predicted log employment change since 2006-08: each unit's
+*            2006-08 industry mix (the eight groups of step13_gonogo.do;
+*            workers aged `emplo'-`emphi' with wage income) applied to
+*            national employment growth by industry, with the unit itself left
+*            out of the national totals. About 0 in 2006-08 in every unit.
+*   emprate  share of 25-44 year olds with wage income in the past 12 months
+capture confirm file "`outdir'/nc_employment`tag'.dta"
+local hasemp = _rc == 0
+if !`hasemp' {
+    di as txt "No nc_employment (it needs ind1990 and incwage in every person extract): no"
+    di as txt "Bartik shock or employment rate."
+}
+else {
+    use "`outdir'/nc_employment`tag'.dta", clear
+    quietly count if inrange(year, 2006, 2008)
+    if r(N) == 0 {
+        local hasemp 0
+        di as txt "nc_employment has no 2006-08 data (the base years of the industry mix): no"
+        di as txt "Bartik shock or employment rate."
+    }
+}
+if `hasemp' {
+    * Each unit's 2006-08 industry mix
+    preserve
+        keep if inrange(year, 2006, 2008)
+        collapse (sum) emp, by(metro indg)
+        bysort metro: egen double tot = total(emp)
+        gen double sh = emp / tot
+        keep metro indg sh
+        tempfile shares
+        save `shares'
+    restore
+    * Leave-one-out national employment by industry, log change since 2006-08
+    bysort year indg: egen double natE = total(emp)
+    gen double lnL = ln(natE - emp)
+    bysort metro indg: egen double lnL0 = mean(cond(inrange(year, 2006, 2008), lnL, .))
+    merge m:1 metro indg using `shares', keep(master match) nogen
+    replace sh = 0 if sh == .
+    gen double part = sh * (lnL - lnL0)
+    collapse (sum) bartik = part (mean) emprate, by(metro year)
+    label var bartik  "Bartik: predicted log employment change since 2006-08 (leave-one-out)"
+    label var emprate "Share of 25-44 year olds with wage income in the past 12 months"
+    tempfile bk
+    save `bk'
+}
+
 * Every unit x year, 2003-2025, so leads and lags line up across gaps
 use metro if metro < . using "`outdir'/nc_metros`tag'.dta", clear
 bysort metro: keep if _n == 1
@@ -779,6 +860,7 @@ local inclab "median wage income of `alo'-`ahi' year olds with wages"
 if "`incmeas'" == "lnI" local inclab "median total personal income of `alo'-`ahi' year olds"
 capture confirm file "`outdir'/nc_zori`tag'.dta"
 if !_rc merge 1:1 metro year using "`outdir'/nc_zori`tag'.dta", keep(master match) nogen
+if `hasemp' merge 1:1 metro year using `bk', keep(master match) nogen
 local zvars
 foreach zn of local zori_names {
     capture confirm variable `zn'
@@ -795,6 +877,16 @@ foreach v in idx2 lnR_all `zvars' lnp `ivl' {
     * rtime: _x becomes year t, on the mean's cells (t) or on every cell (tall)
     if "`rtime'" == "t"    quietly replace `v'_x = `v'_l0 if `v'_x < .
     if "`rtime'" == "tall" quietly replace `v'_x = `v'_l0
+}
+* The Bartik shock in t and t-1, whatever rtime is (the employment rate stays
+* in year t, as emprate)
+local bkvars
+if `hasemp' {
+    gen double bartik_l0 = bartik
+    gen double bartik_l1 = L.bartik
+    label var bartik_l0 "Bartik shock (predicted log employment change since 2006-08), year t"
+    label var bartik_l1 "Bartik shock (predicted log employment change since 2006-08), year t-1"
+    local bkvars bartik_l0 emprate
 }
 di as txt "Rent timing (rtime = `rtime'): rents, prices and income in _x are the `rtlab'."
 label var idx2_x    "Log ACS market rent (idx2, recent movers), `rtlab'"
@@ -826,12 +918,14 @@ if `mainonly' local rlist `mainrent'
 
 label var v2 "Sampling variance of idx2 (year t)"
 di as txt "Rent measures with data: `rlist'. Main: `mainrent'."
-keep metro year *_x *_l0 *_l1 *_l2 *_f1 *_f2 nR_all n2 v2
+local ekeep
+if `hasemp' local ekeep emprate
+keep metro year *_x *_l0 *_l1 *_l2 *_f1 *_f2 nR_all n2 v2 `ekeep'
 local svars
 foreach v in `rlist' lnp `ivl' {
     local svars `svars' `v'_x
 }
-summarize `svars'
+summarize `svars' `bkvars'
 save "`outdir'/ncd_exposures`tag'.dta", replace
 
 *==============================================================================
@@ -981,6 +1075,43 @@ quietly {
     gen double rent_d2 = rent_t1 - rent_t2
     label var rent_d1 "Change in log rent (`mainrent'), t-1 to t"
     label var rent_d2 "Change in log rent (`mainrent'), t-2 to t-1"
+
+    * The Bartik shock in t and t-1 (section 2b), under short names. With
+    * ctlset = inc bartik, the income, movi and smi rows hold it fixed with log
+    * income (ictl); whatever ctlset is, their samples need it whenever it is
+    * built (ineed), so a run with each setting uses the same cells. Without
+    * it (no nc_employment), those rows hold income alone, as before.
+    local hasbk 0
+    capture confirm variable bartik_l0 bartik_l1
+    if !_rc {
+        count if bartik_l0 < . & bartik_l1 < .
+        if r(N) > 0 local hasbk 1
+    }
+    if `hasbk' {
+        gen double bartik_t  = bartik_l0
+        gen double bartik_t1 = bartik_l1
+        label var bartik_t  "Bartik shock, year t"
+        label var bartik_t1 "Bartik shock, year t-1"
+    }
+    if `usebk' & !`hasbk' {
+        noisily di as txt _n "ctlset = inc bartik, but there is no Bartik shock (it needs nc_employment:"
+        noisily di as txt "ind1990 and incwage in every person extract). The income, movi and smi rows"
+        noisily di as txt "hold log income alone (ctlset = inc)."
+        local usebk 0
+        local ctlset inc
+    }
+    local ineed linc
+    if `hasbk' local ineed linc bartik_t bartik_t1
+    local ictl linc
+    local ctlsp   "log income"
+    local hflab   "income held fixed"
+    local ctlnote "log income in year t"
+    if `usebk' {
+        local ictl    linc bartik_t bartik_t1
+        local ctlsp   "log income + Bartik"
+        local hflab   "income and Bartik held fixed"
+        local ctlnote "log income in year t and the Bartik shock in t and t-1"
+    }
     _lsamp lsample, rent(`mainrent')
     label var lsample "Main results' cells: rent in t, t-1 and t-2, no rung-5 singletons"
 
@@ -1089,7 +1220,7 @@ quietly {
         as txt "  years " as res "`l_y0'-`l_y1'" as txt "  units " as res `l_nu'
 
     tempname H
-    postfile `H' str12 id str12 sec str10 dep str10 rent str60 spec str14 coef byte key ///
+    postfile `H' str12 id str12 sec str10 dep str10 rent str80 spec str14 coef byte key ///
         double(b se p) long(N G) double(ymean ptest xsd) int(ylo yhi) ///
         using "`outdir'/ncd_results`tag'.dta", replace
 
@@ -1226,15 +1357,26 @@ quietly {
     * at a given income: rent rising relative to income. Income also rises in
     * local booms, so holding it fixed answers a narrower question than rent
     * alone.
+    * ctlset = inc bartik also holds the Bartik shock in t and t-1 fixed
+    * (bartik_t, bartik_t1: predicted employment growth from the unit's
+    * industry mix, section 2b), here and in the movi and smi rows: each rent
+    * coefficient is then rent rising relative to income, at a given level of
+    * predicted hiring. Compare with a ctlset = inc run, on the same cells, for
+    * what predicted hiring adds beyond income. At rung 1 (no year effects) the
+    * Bartik shock partly stands in for the national cycle, and at rung 2 (no
+    * unit effects) it compares growth since 2006-08 across units, so read what
+    * it changes from rung 3 on.
     *   inc<o><r>  outcome o (1 h_new, 2 h_one, 3 h_both, as in main), rung r.
     *          Four rows each, one per coefficient: coef
     *          rent_t, rent_t1, rent_t2 (rent_t is the key row) and linc
     *          (other rentform values: main's rent regressors and linc;
-    *          income stays the log level in year t)
+    *          income stays the log level in year t); with ctlset = inc
+    *          bartik, two more: bartik_t and bartik_t1
     *   sample   isample (_lsamp): the main results' cells that also have
-    *            income, the same cells in every rung. If income covers every
-    *            cell, these are main's cells, so inc<o><r> compares directly
-    *            with the same rung of main<o><r>.
+    *            income and, when it is built, the Bartik shock in t and t-1
+    *            (ineed, whatever ctlset is), the same cells in every rung. If
+    *            those cover every cell, these are main's cells, so inc<o><r>
+    *            compares directly with the same rung of main<o><r>.
     *   weights  people at risk;  SEs clustered by unit
     *------------------------------------------------------------------------------
     local doinc 0
@@ -1253,10 +1395,10 @@ quietly {
         }
         quietly gen double linc = `incmeas'_l0
         label var linc "Log `inclab', year t"
-        _lsamp isample, rent(`mainrent') need(linc)
-        local irents `rents' linc
+        _lsamp isample, rent(`mainrent') need(`ineed')
+        local irents `rents' `ictl'
         `sh' di as txt _n "Rent relative to income (income: `inclab', year t): `rflab'"
-        `sh' di as txt "+ log income, along the ladder"
+        `sh' di as txt "+ `ctlnote' (ctlset = `ctlset'), along the ladder"
         local o 0
         foreach y in h_new h_one h_both {
             local ++o
@@ -1264,7 +1406,7 @@ quietly {
             forvalues rg = 1/5 {
                 `sh' _fp `y' `irents' if isample, h(`H') id(inc`o'`rg') sec(income) ///
                     absorb(`lad`rg'') w(atrisk) rent(`mainrent') xsd ///
-                    spec("`y' + log income: `ladlab`rg''")
+                    spec("`y' + `ctlsp': `ladlab`rg''")
             }
         }
     }
@@ -1295,12 +1437,16 @@ quietly {
     *          Compare el across the three outcomes here too: with income held
     *          fixed, does pb_new still rise with rent faster than pb_mar and
     *          pb_sin, or did high-rent years only look like high-mobility
-    *          years because they were high-income years?
+    *          years because they were high-income years? With ctlset = inc
+    *          bartik, the Bartik shock in t and t-1 is held fixed too (two
+    *          more rows, coef bartik_t and bartik_t1): does the gap survive
+    *          years of predicted hiring, when people of every kind move?
     *   sample   msample (_lsamp): measure j's ladder cells with all three
     *            outcomes, the same cells in every rung and outcome. For the
     *            main measure, the main results' cells that nc_plcells covers.
-    *            movi: msamplei, msample's cells that also have income (the
-    *            same cells if income covers them all)
+    *            movi: msamplei, msample's cells that also have income and,
+    *            when it is built, the Bartik shock (ineed, whatever ctlset
+    *            is; the same cells if those cover them all)
     *   weights  people (pop);  SEs clustered by unit
     *------------------------------------------------------------------------------
     local pys pb_new pb_mar pb_sin
@@ -1343,17 +1489,18 @@ quietly {
                         absorb(`lad`rg'') w(pop) rent(`r') xsd spec("`y': `ladlab`rg''")
                 }
             }
-            * The same with log income in year t held fixed (movi rows)
+            * The same with log income in year t held fixed, and the Bartik
+            * shock with ctlset = inc bartik (movi rows)
             if `doinc' {
-                _lsamp msamplei, rent(`r') need(`pys' linc)
-                `sh' di as txt _n "  `r' + log income"
+                _lsamp msamplei, rent(`r') need(`pys' `ineed')
+                `sh' di as txt _n "  `r' + `ctlsp'"
                 local o 0
                 foreach y of local pys {
                     local ++o
                     forvalues rg = 1/5 {
-                        `sh' _fp `y' `mrents' linc if msamplei, h(`H') id(movi`j'`o'`rg') ///
+                        `sh' _fp `y' `mrents' `ictl' if msamplei, h(`H') id(movi`j'`o'`rg') ///
                             sec(moves) absorb(`lad`rg'') w(pop) rent(`r') xsd ///
-                            spec("`y' + log income: `ladlab`rg''")
+                            spec("`y' + `ctlsp': `ladlab`rg''")
                     }
                 }
             }
@@ -1387,11 +1534,13 @@ quietly {
     *            unit (part of h_both)
     *   sm<o>5   outcome o (1 hm_new, 2 hm_one, 3 hm_both), rung 5, rent in t,
     *            t-1 and t-2: main<o>5 with the same-metro outcome
-    *   smi<o>5  the same + log income in year t: the income rows' rung 5
+    *   smi<o>5  the same + log income in year t (and the Bartik shock in t
+    *            and t-1 with ctlset = inc bartik): the income rows' rung 5
     *            with the same-metro outcome (needs income data)
     * Three rows per id, one per rent coefficient (rent_t is the key row), and
-    * a fourth for linc in smi (other rentform values: main's rent regressors
-    * in place of the three). Samples: the main results' cells (lsample) and
+    * a fourth for linc in smi (with ctlset = inc bartik, two more: bartik_t
+    * and bartik_t1; other rentform values: main's rent regressors in place of
+    * the three). Samples: the main results' cells (lsample) and
     * the income rows' cells (isample), less any without the same-metro
     * outcomes (_lsamp), so each row compares with main<o>5 or the matching
     * income row on the same cells. Weights people at risk; SEs clustered by
@@ -1412,7 +1561,8 @@ quietly {
     *                    couple), per 1,000 at risk: the relocations h_amb would
     *                    hold if cohabiting couples relocated like married ones
     *   sm75  h_amb_nb   h_amb - h_amb_rel: the new neighbor couples inside h_amb
-    *   smi45-smi75      the same + log income in year t
+    *   smi45-smi75      the same + log income in year t (and the Bartik shock
+    *                    with ctlset = inc bartik)
     * If h_amb's el is close to m_amb's, h_amb moves with rent the way local
     * relocation of existing couples does; if it is above, the extra comes
     * from couples forming. h_amb = h_amb_rel + h_amb_nb in every cell, and the
@@ -1438,7 +1588,7 @@ quietly {
         noisily di as txt "section 1e)."
     }
     else {
-        `sh' di as txt _n "Same-metro movers: rung 5, `rflab' (sm), + log income (smi)"
+        `sh' di as txt _n "Same-metro movers: rung 5, `rflab' (sm), + `ctlsp' (smi)"
         local smy hm_new hm_one hm_both
         local ps h(`H') sec(samemetro) rent(`mainrent') xsd     // options shared by every sm row
         foreach v in smsample smsamplei {
@@ -1452,12 +1602,12 @@ quietly {
                 w(atrisk) spec("`y': `ladlab5'")
         }
         if `doinc' {
-            _lsamp smsamplei, rent(`mainrent') need(`smy' linc)
+            _lsamp smsamplei, rent(`mainrent') need(`smy' `ineed')
             local o 0
             foreach y of local smy {
                 local ++o
-                `sh' _fp `y' `rents' linc if smsamplei, `ps' id(smi`o'5) ///
-                    absorb(`lad5') w(atrisk) spec("`y' + log income: `ladlab5'")
+                `sh' _fp `y' `rents' `ictl' if smsamplei, `ps' id(smi`o'5) ///
+                    absorb(`lad5') w(atrisk) spec("`y' + `ctlsp': `ladlab5'")
             }
         }
         else noisily di as txt "Same-metro rows with log income (smi) skipped: no income data."
@@ -1488,14 +1638,14 @@ quietly {
                 w(`wy') spec("`y': `ladlab5'")
         }
         if `doinc' {
-            _lsamp amsamplei, rent(`mainrent') need(`amy' linc)
+            _lsamp amsamplei, rent(`mainrent') need(`amy' `ineed')
             local o 3
             foreach y of local amy {
                 local ++o
                 local wy atrisk
                 if "`y'" == "m_amb" local wy n_marold
-                `sh' _fp `y' `rents' linc if amsamplei, `ps' id(smi`o'5) ///
-                    absorb(`lad5') w(`wy') spec("`y' + log income: `ladlab5'")
+                `sh' _fp `y' `rents' `ictl' if amsamplei, `ps' id(smi`o'5) ///
+                    absorb(`lad5') w(`wy') spec("`y' + `ctlsp': `ladlab5'")
             }
         }
     }
@@ -1516,6 +1666,9 @@ if "`others'" == "" local others "none"
 if `mainonly' local others "none (mainonly = 1)"
 local incnote "`inclab'"
 if !`doinc' local incnote "not run (no income data)"
+if `usebk'      local bknote "yes, in t and t-1 (ctlset = inc bartik)"
+else if `hasbk' local bknote "no (ctlset = inc); their cells still need it, as with inc bartik"
+else            local bknote "no (no Bartik shock: it needs nc_employment)"
 quietly {
     use "`outdir'/ncd_results`tag'.dta", clear
     gen double el     = b / ymean
@@ -1544,6 +1697,7 @@ quietly {
         as txt "."
     noi di as txt "Other rent measures: `others'."
     noi di as txt "Income in the income, movi and smi rows: `incnote'."
+    noi di as txt "Bartik shock held fixed in those rows: `bknote'."
     noi di as txt "All " as res `nrows' as txt " results rows are in `outdir'/ncd_results`tag'.csv (and .dta)."
 
     *--------------------------------------------------------------------------
@@ -1553,7 +1707,7 @@ quietly {
     preserve
         gen int   row    = .
         gen str10 group  = ""
-        gen str60 result = ""
+        gen str72 result = ""
         local k 0
         * Each group: one row per rent coefficient (rsfx, set by rentform),
         * labelled hl_<suffix>
@@ -1595,12 +1749,13 @@ quietly {
                 _hl `++k' sm`o'5, grp(Ambiguous) coef(rent_`s') lab("`yl': `hl_`s''")
             }
         }
-        * Income: rung 5 with log income held fixed, each rent coefficient
+        * Income: rung 5 with log income held fixed (and the Bartik shock with
+        * ctlset = inc bartik), each rent coefficient
         local o 0
         foreach y in h_new h_one h_both {
             local ++o
             foreach s of local rsfx {
-                _hl `++k' inc`o'5, grp(Income) coef(rent_`s') lab("`y', income held fixed: `hl_`s''")
+                _hl `++k' inc`o'5, grp(Income) coef(rent_`s') lab("`y', `hflab': `hl_`s''")
             }
         }
         * Moves: rung 5 for the main rent measure, each outcome's rent coefficients
@@ -1611,13 +1766,14 @@ quietly {
                 _hl `++k' mov1`o'5, grp(Moves) coef(mv_`s') lab("`y' (per 1,000 people): `hl_`s''")
             }
         }
-        * Moves inc: the same with log income held fixed
+        * Moves inc: the same with log income held fixed (and the Bartik shock
+        * with ctlset = inc bartik)
         local o 0
         foreach y in pb_new pb_mar pb_sin {
             local ++o
             foreach s of local rsfx {
                 _hl `++k' movi1`o'5, grp(Moves inc) coef(mv_`s') ///
-                    lab("`y', income held fixed: `hl_`s''")
+                    lab("`y', `hflab': `hl_`s''")
             }
         }
         keep if row < .
@@ -1679,11 +1835,16 @@ quietly {
     noi di as txt "    h_amb moves with rent like local relocation."
     noi di as txt "  Income held fixed: Main's regression with log `inclab'"
     noi di as txt "    (year t) added, i.e. rent rising relative to income."
+    if `usebk' {
+        noi di as txt "    ctlset = inc bartik: the Bartik shock in t and t-1 is held fixed too"
+        noi di as txt "    (predicted employment growth from the unit's 2006-08 industry mix), so rent"
+        noi di as txt "    rising relative to income at a given level of predicted hiring."
+    }
     noi di as txt "  Moves: per 1,000 people (weights: people), so compare el, not b: new"
     noi di as txt "    cohabitants (pb_new), married couples relocating together (pb_mar), singles"
     noi di as txt "    from another state or abroad (pb_sin)."
-    noi di as txt "  Moves inc: the Moves regressions with log `inclab'"
-    noi di as txt "    (year t) added. Compare el across pb_new, pb_mar and pb_sin as in Moves."
+    noi di as txt "  Moves inc: the Moves regressions with `ctlnote'"
+    noi di as txt "    added. Compare el across pb_new, pb_mar and pb_sin as in Moves."
     noi di as txt "  Robustness checks (coverage, growth, timing, spec, vintage, noise, age,"
     noi di as txt "    demand): run new_cohab_desc_checks.do after this file."
 
@@ -1744,12 +1905,15 @@ quietly {
     if r(N) > 0 {
         noi di as txt _n "RENT RELATIVE TO INCOME: the main results' specification with log income"
         noi di as txt "added (`inclab', year t);"
+        if `usebk' {
+            noi di as txt "and the Bartik shock in t and t-1 (ctlset = inc bartik; read it from rung 3 on);"
+        }
         noi di as txt "columns (1)-(5) are rungs 1-5. Compare with the main results."
         local o 0
         foreach y in h_new h_one h_both {
             local ++o
-            noi _rtab, ids(inc`o'1 inc`o'2 inc`o'3 inc`o'4 inc`o'5) coefs(`rents' linc) ///
-                title("`y' + log income (per 1,000 at risk; ids inc`o'1-inc`o'5)")
+            noi _rtab, ids(inc`o'1 inc`o'2 inc`o'3 inc`o'4 inc`o'5) coefs(`rents' `ictl') ///
+                title("`y' + `ctlsp' (per 1,000 at risk; ids inc`o'1-inc`o'5)")
         }
     }
 
@@ -1758,15 +1922,15 @@ quietly {
     if r(N) > 0 {
         noi di as txt _n "COMPARISON WITH OTHER MOVES: per 1,000 people aged `alo'-`ahi' (weights: people)."
         noi di as txt "Compare el across the three outcomes. For each rent measure: rung 5 side by side,"
-        noi di as txt "without and with log income (`inclab', year t);"
+        noi di as txt "without and with `ctlnote' (income: `inclab');"
         noi di as txt "then each outcome along the ladder (columns (1)-(5) are rungs 1-5), without and"
-        noi di as txt "then with log income."
+        noi di as txt "then with them (ctlset = `ctlset')."
         local j 0
         foreach r of local cmpr {
             local ++j
             noi _rtab, ids(mov`j'15 mov`j'25 mov`j'35 movi`j'15 movi`j'25 movi`j'35) ///
-                coefs(`mrents' linc) heads(pb_new pb_mar pb_sin pb_new pb_mar pb_sin) ///
-                title("Rung 5, rent `r': (1)-(3) mov`j'<o>5, (4)-(6) + log income, movi`j'<o>5")
+                coefs(`mrents' `ictl') heads(pb_new pb_mar pb_sin pb_new pb_mar pb_sin) ///
+                title("Rung 5, rent `r': (1)-(3) mov`j'<o>5, (4)-(6) + `ctlsp', movi`j'<o>5")
             local o 0
             foreach y in pb_new pb_mar pb_sin {
                 local ++o
@@ -1774,8 +1938,8 @@ quietly {
                     coefs(`mrents') ///
                     title("`y' (per 1,000 people), rent `r' (ids mov`j'`o'1-mov`j'`o'5)")
                 noi _rtab, ids(movi`j'`o'1 movi`j'`o'2 movi`j'`o'3 movi`j'`o'4 movi`j'`o'5) ///
-                    coefs(`mrents' linc) ///
-                    title("`y' + log income (per 1,000 people), rent `r' (ids movi`j'`o'1-movi`j'`o'5)")
+                    coefs(`mrents' `ictl') ///
+                    title("`y' + `ctlsp' (per 1,000 people), rent `r' (ids movi`j'`o'1-movi`j'`o'5)")
             }
         }
     }
@@ -1785,9 +1949,9 @@ quietly {
     if r(N) > 0 {
         noi di as txt _n "SAME-METRO MOVERS: h_new, h_one and h_both counting only new couples whose movers"
         noi di as txt "all moved within the unit (hm_new, hm_one, hm_both); rung 5. Columns (1)-(3):"
-        noi di as txt "`rflab' (as main15, main25, main35); (4)-(6): + log income (as"
+        noi di as txt "`rflab' (as main15, main25, main35); (4)-(6): + `ctlsp' (as"
         noi di as txt "inc15, inc25, inc35). Compare el with those, not b (the outcomes are smaller)."
-        noi _rtab, ids(sm15 sm25 sm35 smi15 smi25 smi35) coefs(`rents' linc) ///
+        noi _rtab, ids(sm15 sm25 sm35 smi15 smi25 smi35) coefs(`rents' `ictl') ///
             heads(hm_new hm_one hm_both hm_new hm_one hm_both) ///
             title("Same-metro movers (per 1,000 at risk; ids sm15-sm35, smi15-smi35)")
     }
@@ -1831,8 +1995,8 @@ quietly {
         noi di as txt "present; weights: those people; ACS 2008 on); the relocations m_amb implies for"
         noi di as txt "existing cohabitors (h_amb_rel) and the rest of h_amb, the new neighbor couples"
         noi di as txt "(h_amb_nb), both per 1,000 at risk. Rung 5, all on the same cells. Columns"
-        noi di as txt "(1)-(4): `rflab'; (5)-(8): + log income."
-        noi _rtab, ids(sm45 sm55 sm65 sm75 smi45 smi55 smi65 smi75) coefs(`rents' linc) ///
+        noi di as txt "(1)-(4): `rflab'; (5)-(8): + `ctlsp'."
+        noi _rtab, ids(sm45 sm55 sm65 sm75 smi45 smi55 smi65 smi75) coefs(`rents' `ictl') ///
             heads(h_amb m_amb h_amb_rel h_amb_nb h_amb m_amb h_amb_rel h_amb_nb) ///
             title("Ambiguous movers (ids sm45-sm75, smi45-smi75)")
     }
@@ -1858,7 +2022,7 @@ quietly {
             reshape wide b el sel ymean seq, i(grp coef) j(g) string
             gen double gap   = elh - elm
             gen double share = ymeannb / ymeanh
-            gen str12 regr = cond(grp == "inc", "+ log income", "rent only")
+            gen str24 regr = cond(grp == "inc", "+ `ctlsp'", "rent only")
             sort seqh
             rename (elh selh elm selm) (el_h se_el_h el_m se_el_m)
             format bh brel bnb %8.2f
@@ -1913,6 +2077,19 @@ quietly {
     noi di as txt "    of each rung-5 table): if pb_new's el stays above the other two, the gap"
     noi di as txt "    isn't because high-rent years are high-income years, when more people of"
     noi di as txt "    every kind move; if the gap closes, it was."
+    if `usebk' {
+        noi di as txt "  Bartik shock (ctlset = inc bartik): predicted log employment change since"
+        noi di as txt "    2006-08, from the unit's 2006-08 industry mix and national employment"
+        noi di as txt "    growth by industry (the unit left out). Held fixed in the income, movi and"
+        noi di as txt "    smi rows, so their rent coefficients use only rent movement that predicted"
+        noi di as txt "    hiring doesn't share. Compare with a ctlset = inc run (the same cells): the"
+        noi di as txt "    difference is what predicted hiring adds beyond income. In the movi rows,"
+        noi di as txt "    if pb_sin's or pb_mar's rent slopes fall and pb_new's don't, those moves"
+        noi di as txt "    follow hiring and new couples follow rent. At rung 1 (no year effects) the"
+        noi di as txt "    Bartik shock partly stands in for the national cycle, and at rung 2 (no"
+        noi di as txt "    unit effects) it compares growth since 2006-08 across units; read what it"
+        noi di as txt "    changes from rung 3 on."
+    }
     noi di as txt "  Same-metro movers: compare each column's el with the same outcome in"
     noi di as txt "    column (5) of the main results (or of the income tables for (4)-(6)); the"
     noi di as txt "    table after it lines them up. For each coefficient, elsm close to elall"

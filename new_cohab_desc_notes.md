@@ -135,7 +135,17 @@ new_cohab.do" part of its header.
 
 5. **Bartik shock, employment rate and in-migration** are robustness checks
    (local demand controls, in `new_cohab_desc_checks.do`), not part of the
-   main specification.
+   main specification. The Bartik shock is built in `new_cohab_desc.do`'s
+   section 2b from `nc_employment` and saved with the cells (`bartik_l0`,
+   `bartik_l1`, and the employment rate `emprate`), so the checks read it from
+   `ncd_cells`. It is the predicted log employment change since 2006-08: each
+   unit's 2006-08 industry mix (eight groups, workers aged 18-44 with wage
+   income) applied to national employment growth by industry, with the unit
+   itself left out of the national totals. With `ctlset = inc bartik` the
+   income, movi and smi rows hold it fixed too (item 7). In-migration stays
+   out of those rows: it counts every 18-44 year old arriving from another
+   state or abroad, so it contains `pb_sin`'s numerator and part of
+   `pb_new`'s and `pb_mar`'s.
 
 6. **The placebo outcomes become the comparison with other moves** (the
    mov rows, `mov<j><o><r>`): the main results' specification and ladder
@@ -155,7 +165,10 @@ new_cohab.do" part of its header.
    people of every kind move. Section 4 shows, for each rent measure, rung 5
    side by side (columns 1-3 without income, 4-6 with), then each outcome's
    ladder without and with income. The headline adds rung 5 for the main
-   measure as "Moves inc". Skipped without income data.
+   measure as "Moves inc". Skipped without income data. With
+   `ctlset = inc bartik` (item 7) these rows hold the Bartik shock fixed too:
+   if `pb_sin`'s or `pb_mar`'s rent slopes fall and `pb_new`'s don't, those
+   moves follow predicted hiring and new couples follow rent.
 
 7. **Rent relative to income** (the inc rows, `inc<o><r>`): the main
    results' specification and ladder (rent in t, t-1 and t-2, five rungs)
@@ -163,6 +176,22 @@ new_cohab.do" part of its header.
    `incmeas`) added, so each rent coefficient is rent rising faster than
    income. They run on the main results' cells that have income, so each row
    compares with the same rung of `main<o><r>`.
+
+   **What these rows hold fixed (`ctlset`).** `inc` (the default): log income
+   alone. `inc bartik`: log income and the Bartik shock in t and t-1
+   (`bartik_t`, `bartik_t1`; item 5), in every row that holds income fixed:
+   the inc, movi and smi rows (the ambiguous movers' smi rows included) and
+   their headline lines ("income and Bartik held fixed"). Each rent
+   coefficient is then rent rising relative to income at a given level of
+   predicted hiring. Whatever `ctlset` is, these rows' samples need the Bartik
+   shock whenever it is built, so a run with each setting uses the same cells,
+   and the change between the two runs is what predicted hiring adds beyond
+   income. The t-1 term matters because single arrivals' strongest rent term
+   is last year's rent growth; t-2 would cost the 2007 cells (`nc_employment`
+   starts in 2006). At rung 1 (no year effects) the Bartik shock partly stands
+   in for the national cycle, and at rung 2 (no unit effects) it compares
+   growth since 2006-08 across units, so read what it changes from rung 3 on.
+   Without `nc_employment`, `inc bartik` falls back to `inc` and says so.
 
 8. **Same-metro movers** (the sm rows; they replace the same-state rows):
    h_new, h_one and h_both counting only new couples whose movers all moved
