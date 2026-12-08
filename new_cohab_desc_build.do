@@ -11,7 +11,7 @@
 * new_cohab_desc.do to rebuild them all (after changing the extracts,
 * crosswalks, minshare, addmsa or pages). Prices (nc_fhfa) and ZORI (nc_zori)
 * are rebuilt every run, which is quick, and nc_smcells whenever migshare or
-* where MARRINYR comes from changes.
+* where MARRINYR comes from changes, or when it lacks any of its counts.
 *
 * Raw inputs, in root (the same as new_cohab.do)
 *   hextract   IPUMS USA household extract: year serial hhwt gq stateicp
@@ -983,6 +983,10 @@ if _rc | `rebuild' == 1 {
 *       n_coh_old  people living with an unmarried partner who aren't in a new
 *                  couple (neither n_one nor n_both): the existing cohabitors,
 *                  whom m_amb's relocation rate is applied to
+*       n_migpl    MIGPUMAs placed in the unit, in the year's MIGPUMA vintage
+*                  (the same in every cell of a unit and vintage). n_both_sm
+*                  needs two partners from different MIGPUMAs placed in the
+*                  unit, so it is 0 by construction where n_migpl < 2
 *     n_mamb_sm and n_marold need MARRINYR, asked from ACS 2008: missing before
 *     2008, and in every year without MARRINYR (it comes from every person
 *     extract or else from msupp, merged on year serial pernum).
@@ -1044,13 +1048,14 @@ else {
         local msold : char _dta[nc_migshare]
         local mrold : char _dta[nc_marsrc]
         if "`msold'" != "`migshare'" | "`mrold'" != "`smmsrc'" local need 1
-        capture confirm variable n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old
+        capture confirm variable n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old ///
+            n_migpl
         if _rc local need 1
     }
 }
 if `need' {
     di as txt _n "1e. Same-metro movers (migshare = `migshare'; MARRINYR from: `smmsrc')"
-    tempfile smw smr smstk smc smmap smmapsp msup
+    tempfile smw smr smstk smc smmap smmapsp smnmig msup
     * smmuse: 1 = MARRINYR in the person extracts, 2 = from msupp, 0 = none.
     * smxv: what to read for it from each person extract
     local smmuse 0
@@ -1183,6 +1188,11 @@ if `need' {
         save `smmap'
         rename (migplac1 migpuma1 ounit) (migplac1_sp migpuma1_sp ounit_sp)
         save `smmapsp'
+        * How many MIGPUMAs each unit has placed in it, by vintage (n_migpl)
+        use `smmap', clear
+        contract vint ounit, freq(n_migpl)
+        rename ounit metro
+        save `smnmig'
 
         * Each mover's origin unit, and their partner's or spouse's
         use `smr', clear
@@ -1245,6 +1255,12 @@ if `need' {
         * without MARRINYR
         quietly replace n_marold  = . if year < 2008 | !`smmuse'
         quietly replace n_mamb_sm = . if year < 2008 | !`smmuse'
+        * MIGPUMAs placed in the unit, in the year's vintage (0 if none)
+        gen byte vint = year >= 2012
+        merge m:1 metro vint using `smnmig', keep(master match) nogen
+        quietly replace n_migpl = 0 if n_migpl == .
+        drop vint
+        label var n_migpl   "MIGPUMAs placed in the unit, in the year's MIGPUMA vintage"
         label var n_one_sm  "Weighted people in new couples where one partner moved in, from within the unit"
         label var n_both_sm "Weighted people in new couples where both moved from different places in the unit"
         label var n_amb_sm  "Weighted cohabitants, both moved from the same MIGPUMA, placed in the unit"

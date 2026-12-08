@@ -34,6 +34,9 @@
 *   h_amb_rel  expected relocations inside h_amb: m_amb x existing cohabitors
 *            (not in a new couple) / people at risk
 *   h_amb_nb   h_amb - h_amb_rel: the new neighbor couples inside h_amb
+*   hb_nb    hm_both + h_amb_nb: new couples who both moved from within the
+*            unit, from different MIGPUMAs or (estimated) the same one
+*   hb_amb   hm_both + h_amb: its upper bound, every same-MIGPUMA couple new
 *
 * Specification. One observation is a unit (metro or state remainder) x year
 * x age group cell. Weighted by people at risk and clustered by unit unless
@@ -141,7 +144,10 @@
 *                  income (and the Bartik shock, by ctlset) added (smi); and
 *                  the ambiguous movers (h_amb, with
 *                  m_amb alongside it and h_amb split into expected
-*                  relocations and new neighbor couples) the same way
+*                  relocations and new neighbor couples) the same way; and
+*                  every couple who both moved from within the unit (bw:
+*                  hb_nb, hb_amb, and hm_both in units with two or more
+*                  placed MIGPUMAs), with the sum of the rent coefficients
 *      Each group's comment block in section 3 says what its id digits
 *      mean. main's regressions are saved with the helper _post, the others
 *      run with _fp.
@@ -563,6 +569,43 @@ program define _post
     c_local fp_ym `ym'
 end
 
+* _lcsum: after _fp or _post, save the sum of coefficients of the regression
+* in e() (lincom) as one more row of the same id: coef rent_sum, key 0. With
+* the rent regressors rent_t rent_t1 rent_t2 (rentform = levels), the slope on
+* rent 1 log point higher in all three years, t, t-1 and t-2. Same N,
+* clusters, outcome mean (so el = sum / mean) and years as the regression;
+* p from the t distribution with e(df_r) degrees of freedom, as in _post.
+*     _lcsum, h(handle) id(bw25) sec(samemetro) spec("description") ///
+*         coefs(rent_t rent_t1 rent_t2) [rent(lnR_all)]
+capture program drop _lcsum
+program define _lcsum
+    syntax, H(name) ID(string) SEC(string) SPEC(string) COEFs(string) [RENT(string)]
+    local y `e(depvar)'
+    local wexp
+    if "`e(wtype)'" != "" local wexp [`e(wtype)' `e(wexp)']
+    tempvar s
+    quietly gen byte `s' = e(sample)
+    quietly summarize `y' if `s' `wexp'
+    local ym = r(mean)
+    quietly summarize year if `s', meanonly
+    local ylo = r(min)
+    local yhi = r(max)
+    local N  = e(N)
+    local G  = e(N_clust)
+    local df = e(df_r)
+    local coefs : list retokenize coefs
+    local expr : subinstr local coefs " " " + ", all
+    quietly lincom `expr'
+    local b  = r(estimate)
+    local se = r(se)
+    local p  = .
+    if `se' < . & `se' > 0 local p = 2 * ttail(`df', abs(`b' / `se'))
+    post `h' ("`id'") ("`sec'") ("`y'") ("`rent'") ("`spec'") ("rent_sum") (0) (`b') ///
+        (`se') (`p') (`N') (`G') (`ym') (.) (.) (`ylo') (`yhi')
+    di as txt "            " %-50s "sum: `expr'" " b = " as res %9.3f `b' as txt " (" ///
+        as res %8.3f `se' as txt ")"
+end
+
 * _hl: mark one results row for section 4's headline table
 *     _hl k id, grp(Main) lab("description") [dep(h_both) coef(diff)]
 * k is the row's place in the table. Without coef(), the row is the id's key
@@ -593,7 +636,8 @@ end
 * labelled "Log rent, year t" etc., changes in rent (_d1, _d2, with rentform
 * = diff) "Log rent, t minus t-1" and "Log rent, t-1 minus t-2"; linc "Log
 * income, year t"; bartik_t and bartik_t1 "Bartik shock, year t" and "year
-* t-1" (ctlset = inc bartik). Inside a
+* t-1" (ctlset = inc bartik); rent_sum (_lcsum) "Sum: rent t + t-1 + t-2".
+* Inside a
 * quietly block, call it with noi: a noisily inside a program can't undo a
 * quietly from outside it, so without noi nothing is shown.
 *     noi _rtab, ids(main11 main12 main13 main14 main15) coefs(rent_t rent_t1 rent_t2) ///
@@ -666,6 +710,7 @@ program define _rtab
             if "`c'" == "linc" local lab "Log income, year t"
             if "`c'" == "bartik_t"  local lab "Bartik shock, year t"
             if "`c'" == "bartik_t1" local lab "Bartik shock, year t-1"
+            if "`c'" == "rent_sum"  local lab "Sum: rent t + t-1 + t-2"
             forvalues j = 1/`nc' {
                 local id : word `j' of `ids'
                 foreach v in b se p el {
@@ -962,7 +1007,7 @@ quietly {
     local hasmar 0
     if `hassmc' {
         merge 1:1 metro year age using "`outdir'/nc_smcells`tag'.dta", ///
-            keepusing(n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old) ///
+            keepusing(n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old n_migpl) ///
             keep(master match) nogen
         * nc_smcells holds every cell with people in it; zero in any other
         foreach v in n_one_sm n_both_sm n_amb_sm n_coh_old {
@@ -973,14 +1018,14 @@ quietly {
         local hasmar = r(N) > 0
     }
     else {
-        foreach v in n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old {
+        foreach v in n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old n_migpl {
             gen double `v' = .
         }
     }
     _agegrp "`agecuts'"
     keep if agegrp < .
     collapse (sum) pop n_single n_one n_both n_amb n_new_r n_new_o n_mar n_sin n_one_sm ///
-        n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old nobs, by(metro year agegrp)
+        n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old nobs (max) n_migpl, by(metro year agegrp)
     * collapse turns missing into 0: MARRINYR starts in 2008
     replace n_marold  = . if year < 2008 | !`hasmar'
     replace n_mamb_sm = . if year < 2008 | !`hasmar'
@@ -1045,6 +1090,18 @@ quietly {
     label var m_amb     "Per 1,000 married (not in past year): both moved from one MIGPUMA in the unit"
     label var h_amb_rel "Per 1,000 at risk: expected relocations, m_amb x existing cohabitors"
     label var h_amb_nb  "Per 1,000 at risk: h_amb - h_amb_rel (new neighbor couples)"
+    * Both moved from within the unit, every origin (the bw rows): hm_both
+    * counts only couples from different MIGPUMAs, and the new couples from the
+    * same MIGPUMA are inside h_amb, so
+    *   hb_nb   hm_both + h_amb_nb: new couples who both moved from within the
+    *           unit, from different MIGPUMAs or (estimated) from the same one
+    *   hb_amb  hm_both + h_amb: the upper bound on that count, every
+    *           same-MIGPUMA cohabiting couple counted as new
+    *           (hb_amb = hb_nb + h_amb_rel, and h_amb_rel >= 0)
+    gen double hb_nb  = hm_both + h_amb_nb
+    gen double hb_amb = hm_both + h_amb
+    label var hb_nb  "Per 1,000 at risk: hm_both + h_amb_nb (new couples, both moved within the unit)"
+    label var hb_amb "Per 1,000 at risk: hm_both + h_amb (upper bound: every same-MIGPUMA couple new)"
     label var n_marold  "Weighted married people, spouse present, who didn't marry in the past year"
     label var n_coh_old "Weighted cohabitants not in a new couple (existing cohabitors)"
     merge m:1 metro using "`outdir'/nc_metro_division`tag'.dta", keepusing(division) ///
@@ -1052,6 +1109,21 @@ quietly {
     merge m:1 metro year using "`outdir'/ncd_exposures`tag'.dta", keep(master match) nogen
     gen byte rem  = metro >= 90000
     gen byte vint = year >= 2012                  // MIGPUMA vintage (2010-based from 2012)
+    * MIGPUMAs placed in the unit (n_migpl, in the cell's vintage;
+    * new_cohab_desc_build.do, section 1e). hm_both needs two partners from
+    * different MIGPUMAs placed in the unit, so it is 0 by construction in a
+    * unit and vintage with fewer than two. nmig_lo: the unit's count in the
+    * vintage with fewer; mig2 = 1 for units with two or more in each vintage,
+    * the only units where hm_both can be nonzero in every year (missing
+    * otherwise, so that _lsamp's need() can use it: bw45)
+    tempvar nmv
+    bysort metro vint: egen `nmv' = max(n_migpl)
+    bysort metro: egen nmig_lo = min(`nmv')
+    drop `nmv'
+    gen byte mig2 = 1 if nmig_lo >= 2 & nmig_lo < .
+    label var n_migpl "MIGPUMAs placed in the unit, in the cell's MIGPUMA vintage"
+    label var nmig_lo "MIGPUMAs placed in the unit, in the vintage with fewer"
+    label var mig2    "1 = unit has 2+ MIGPUMAs placed in it in each vintage (missing otherwise)"
 
     * The main rent measure and prices, under short names
     gen double rent  = `mainrent'_x               // log rent, year t or mean of t-1 and t (rtime)
@@ -1576,6 +1648,34 @@ quietly {
     * all four outcomes (2008 on), less rung-5 singletons; h_amb loses 2007
     * so that it compares with m_amb on the same cells. Without MARRINYR only
     * h_amb runs (sm45, smi45), on every cell with it.
+    *
+    * Both moved from within the unit, every origin (bw rows). hm_both leaves
+    * out couples who both moved from the same MIGPUMA, and in a unit with one
+    * placed MIGPUMA every couple who both moved from within it did, so there
+    * hm_both is 0 by construction. Two ways around it, all rung 5 with
+    * rentform's rent regressors, weights people at risk:
+    *   bw15  hm_both  on amsample (the ambiguous movers' cells, 2008 on): sm35
+    *                  on those cells, the reference for bw25-bw45
+    *   bw25  hb_nb    hm_both + h_amb_nb, on amsample: new couples who both
+    *                  moved from within the unit, from different MIGPUMAs or
+    *                  (estimated, as in sm75) from the same one.
+    *                  b(bw25) = b(bw15) + b(sm75) exactly (same cells,
+    *                  weights and regressors)
+    *   bw35  hb_amb   hm_both + h_amb, on amsample: the upper bound on that
+    *                  count, every same-MIGPUMA cohabiting couple counted as
+    *                  new. b(bw35) = b(bw25) + b(sm65): an upper bound on the
+    *                  level, not on the slope, which moves with h_amb_rel's
+    *   bw45  hm_both  on amsample's cells in units with two or more MIGPUMAs
+    *                  placed in them in each vintage (mig2), the only units
+    *                  where hm_both can be nonzero in every year, less any
+    *                  rung-5 singletons that leaves (bwsample). Against bw15:
+    *                  what the units where it is 0 by construction did to it
+    * With rentform = levels each id saves a fourth row, coef rent_sum: the sum
+    * of the three rent coefficients (lincom, _lcsum), the slope on rent 1 log
+    * point higher in t, t-1 and t-2 alike. Not with diff (the three implied
+    * levels coefficients sum to 0 by construction) or t and t1 (one
+    * coefficient). Without MARRINYR, bw25 is skipped and amsample is h_amb's
+    * cells (2007 on).
     *------------------------------------------------------------------------------
     local dosm 0
     capture confirm variable hm_new
@@ -1648,6 +1748,62 @@ quietly {
                     absorb(`lad5') w(`wy') spec("`y' + `ctlsp': `ladlab5'")
             }
         }
+
+        * Both moved from within the unit, every origin (bw15-bw45; see the
+        * comment block above). Rung 5, weights people at risk; with rentform =
+        * levels each id also saves the sum of its three rent coefficients
+        * (_lcsum, coef rent_sum)
+        local dosum = "`rentform'" == "levels"
+        local o 0
+        foreach y in hm_both hb_nb hb_amb {
+            local ++o
+            if "`y'" == "hb_nb" & !`domar' {
+                noisily di as txt "bw25 (hb_nb) skipped: h_amb_nb needs MARRINYR."
+                continue
+            }
+            `sh' _fp `y' `rents' if amsample, `ps' id(bw`o'5) absorb(`lad5') ///
+                w(atrisk) spec("`y': `ladlab5'")
+            if `fp_ok' & `dosum' `sh' _lcsum, h(`H') id(bw`o'5) sec(samemetro) ///
+                rent(`mainrent') coefs(`rents') spec("`y': `ladlab5'")
+        }
+        * hm_both in the units where it can be nonzero: two or more MIGPUMAs
+        * placed in the unit in each vintage (mig2), on the cells above, less
+        * any rung-5 singletons the restriction leaves
+        capture drop bwsample
+        _lsamp bwsample, rent(`mainrent') need(`amy' hm_both mig2)
+        label var bwsample "bw45's cells: amsample's in units with 2+ placed MIGPUMAs in each vintage"
+        count if bwsample
+        if r(N) > 0 {
+            `sh' _fp hm_both `rents' if bwsample, `ps' id(bw45) absorb(`lad5') ///
+                w(atrisk) spec("hm_both, units 2+ MIGPUMAs: `ladlab5'")
+            if `fp_ok' & `dosum' `sh' _lcsum, h(`H') id(bw45) sec(samemetro) ///
+                rent(`mainrent') coefs(`rents') spec("hm_both, units 2+ MIGPUMAs: `ladlab5'")
+        }
+        else noisily di as txt "bw45 skipped: no unit has two or more MIGPUMAs placed in it in each vintage."
+        * For section 4: units, cells, people at risk and hm_both's movers on
+        * amsample that bw45 keeps, and the cells (any year) with hm_both > 0
+        * in a unit and vintage with fewer than two placed MIGPUMAs (0 if
+        * hm_both is 0 there by construction, as it should be)
+        tempvar tg0 tg1
+        egen byte `tg0' = tag(metro) if amsample
+        egen byte `tg1' = tag(metro) if bwsample
+        count if `tg0' == 1
+        local bw_u0 = r(N)
+        count if `tg1' == 1
+        local bw_u1 = r(N)
+        drop `tg0' `tg1'
+        count if amsample
+        local bw_c0 = r(N)
+        count if bwsample
+        local bw_c1 = r(N)
+        foreach v in atrisk n_both_sm {
+            summarize `v' if amsample, meanonly
+            local t0 = r(sum)
+            summarize `v' if bwsample, meanonly
+            local bw_sh_`v' = cond(`t0' > 0, 100 * r(sum) / `t0', .)
+        }
+        count if n_migpl < 2 & n_both_sm > 0 & n_both_sm < .
+        local bw_bad = r(N)
     }
     postclose `H'
 }   // end of section 3's quietly block
@@ -1967,8 +2123,10 @@ quietly {
             gen str3 grp = ""
             replace grp = "rnt" if sec == "main" | (sec == "samemetro" & substr(id, 1, 3) != "smi")
             replace grp = "inc" if sec == "income" | (sec == "samemetro" & substr(id, 1, 3) == "smi")
-            * Only hm_new, hm_one and hm_both have an every-mover counterpart
+            * Only hm_new, hm_one and hm_both have an every-mover counterpart,
+            * and only in the sm rows (not the bw rows' hm_both)
             replace grp = "" if sec == "samemetro" & substr(dep, 1, 3) != "hm_"
+            replace grp = "" if sec == "samemetro" & substr(id, 1, 2) != "sm"
             keep if grp != "" & substr(id, -1, 1) == "5"
             gen str10 base = subinstr(dep, "hm_", "h_", 1)
             gen str3 g = cond(sec == "samemetro", "sm", "all")
@@ -2030,6 +2188,82 @@ quietly {
             noi list regr coef el_h se_el_h el_m se_el_m gap bh brel bnb share, noobs ///
                 abbreviate(8) sepby(regr)
         restore
+    }
+
+    * Both moved from within the unit, every origin: one table, rung 5
+    count if substr(id, 1, 2) == "bw"
+    if r(N) > 0 {
+        local sumc
+        count if substr(id, 1, 2) == "bw" & coef == "rent_sum"
+        if r(N) > 0 local sumc rent_sum
+        noi di as txt _n "BOTH MOVED FROM WITHIN THE UNIT, EVERY ORIGIN: rung 5, `rflab';"
+        noi di as txt "per 1,000 at risk."
+        noi di as txt "(1) sm35, hm_both on its own cells (from the same-metro table). (2)-(4) on the"
+        noi di as txt "ambiguous movers' cells (as sm45-sm75): (2) hm_both; (3) hb_nb = hm_both +"
+        noi di as txt "h_amb_nb, new couples who both moved from within the unit, from different"
+        noi di as txt "MIGPUMAs or (estimated) the same one; (4) hb_amb = hm_both + h_amb, its upper"
+        noi di as txt "bound (every same-MIGPUMA couple counted as new). (5) hm_both on (2)'s cells in"
+        noi di as txt "the units with two or more MIGPUMAs placed in them in each vintage, the only"
+        noi di as txt "units where hm_both can be nonzero in every year."
+        if "`sumc'" != "" {
+            noi di as txt "Sum: rent t + t-1 + t-2 is lincom of the three rent coefficients, the slope on"
+            noi di as txt "rent 1 log point higher in all three years (not run for sm35)."
+        }
+        noi _rtab, ids(sm35 bw15 bw25 bw35 bw45) coefs(`rents' `sumc') ///
+            heads(hm_both hm_both hb_nb hb_amb hm_both) ///
+            title("Both moved from within the unit (ids sm35, bw15-bw45)")
+        if "`bw_c0'" != "" {
+            noi di as txt "(5) keeps " as res `bw_u1' as txt " of (2)'s " as res `bw_u0' ///
+                as txt " units and " as res %6.0fc `bw_c1' as txt " of its " as res %6.0fc `bw_c0' ///
+                as txt " cells: " as res %5.1f `bw_sh_atrisk' as txt "% of its people at risk and " ///
+                as res %5.1f `bw_sh_n_both_sm' as txt "% of hm_both's movers."
+            noi di as txt "Cells (any year) with hm_both > 0 in a unit and vintage with fewer than two"
+            noi di as txt "placed MIGPUMAs: " as res `bw_bad' ///
+                as txt " (should be 0: hm_both is 0 there by construction)."
+        }
+        * b(hb_nb) = b(hm_both) + b(h_amb_nb) and b(hb_amb) = b(hb_nb) +
+        * b(h_amb_rel) on the same cells: line them up, coefficient by
+        * coefficient
+        count if id == "bw25"
+        if r(N) > 0 {
+            noi di as txt _n "Their slopes, split (the same cells, weights and regressors, so they add up):"
+            noi di as txt "b_hnb (hb_nb, bw25) = b_hmb (hm_both, bw15) + b_nb (h_amb_nb, sm75);"
+            noi di as txt "b_hamb (hb_amb, bw35) = b_hnb + b_rel (h_amb_rel, sm65). el_* = b / mean of"
+            noi di as txt "each outcome; share_nb = mean of h_amb_nb / mean of hb_nb, the part of hb_nb"
+            noi di as txt "estimated from same-MIGPUMA couples. In the rent_sum row, b_nb and b_rel are"
+            noi di as txt "the differences of the other sums (sm65 and sm75 save no sum of their own)."
+            preserve
+                keep if inlist(id, "bw15", "bw25", "bw35", "sm65", "sm75")
+                gen str4 g = ""
+                replace g = "hmb"  if id == "bw15"
+                replace g = "hnb"  if id == "bw25"
+                replace g = "hamb" if id == "bw35"
+                replace g = "rel"  if id == "sm65"
+                replace g = "nb"   if id == "sm75"
+                gen long seq = _n
+                keep coef g b el ymean seq
+                reshape wide b el ymean seq, i(coef) j(g) string
+                * sm65 and sm75 have no rent_sum row
+                foreach v in bhmb bhnb bhamb brel bnb elhmb elhnb elhamb seqhmb ymeannb ymeanhnb {
+                    capture confirm variable `v'
+                    if _rc gen double `v' = .
+                }
+                * sm65 and sm75 save no sum: their parts of it follow from the
+                * others, since the slopes add up coefficient by coefficient
+                replace bnb  = bhnb  - bhmb if coef == "rent_sum"
+                replace brel = bhamb - bhnb if coef == "rent_sum"
+                gen double share_nb = ymeannb / ymeanhnb
+                summarize share_nb, meanonly
+                replace share_nb = r(mean) if share_nb == .
+                sort seqhmb
+                rename (bhmb bhnb bhamb brel bnb) (b_hmb b_hnb b_hamb b_rel b_nb)
+                rename (elhmb elhnb elhamb) (el_hmb el_hnb el_hamb)
+                format b_hmb b_nb b_hnb b_rel b_hamb %8.2f
+                format el_hmb el_hnb el_hamb share_nb %6.3f
+                noi list coef b_hmb b_nb b_hnb b_rel b_hamb el_hmb el_hnb el_hamb share_nb, ///
+                    noobs abbreviate(8)
+            restore
+        }
     }
 
     *--------------------------------------------------------------------------
@@ -2109,6 +2343,15 @@ quietly {
     noi di as txt "    people at risk. Cohabiting couples rent more than married ones and renters"
     noi di as txt "    move more, so brel may understate their relocations and bnb overstate the"
     noi di as txt "    new neighbor couples. If h_amb_nb's mean is near 0, read its b, not its el."
+    noi di as txt "  Both moved from within the unit, every origin: hb_nb adds the new neighbor"
+    noi di as txt "    couples (h_amb_nb) back into hm_both, which leaves out couples from the same"
+    noi di as txt "    MIGPUMA. hb_amb counts every same-MIGPUMA couple as new: an upper bound on"
+    noi di as txt "    the level, not on the slope (b_hamb - b_hnb is h_amb_rel's slope, of either"
+    noi di as txt "    sign). hb_nb's slope above hm_both's (columns (3) and (2), the same cells):"
+    noi di as txt "    leaving out couples who lived in the same MIGPUMA held hm_both's down."
+    noi di as txt "    Column (5) against (2): hm_both without the units where it is 0 by"
+    noi di as txt "    construction (one placed MIGPUMA or none in a vintage). Their cells can't"
+    noi di as txt "    move with rent and they lower its mean, so compare el as well as b."
     noi di as txt "  ncd_cells`tag'.dta holds every variable used here, so any row can be rerun"
     noi di as txt "    by hand with its reghdfe line (the main results are written out in section 3;"
     noi di as txt "    for the others see _fp in the Programs section)."

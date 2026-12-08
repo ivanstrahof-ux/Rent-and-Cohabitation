@@ -219,7 +219,8 @@ new_cohab.do" part of its header.
    outcomes are lower bounds. The build prints how many MIGPUMAs were placed
    and what share of new cohabitants' moves came from a placed MIGPUMA.
    `nc_smcells` is rebuilt whenever `migshare` or the source of MARRINYR
-   changes, or when it lacks any of the counts it should hold.
+   changes, or when it lacks any of the counts it should hold (`n_migpl`
+   included, so a file built before it is rebuilt once).
 
    **Ambiguous movers** (`sm45`-`sm75`, and `smi45`-`smi75` with log income;
    all rung 5 with `rentform`'s rent regressors). Unmarried couples who both
@@ -257,6 +258,32 @@ new_cohab.do" part of its header.
    compares with `m_amb` on the same cells. MARRINYR comes from every person
    extract or, failing that, from `msupp` (as in `new_cohab_marriage.do`).
    Without it only `h_amb` runs.
+
+   **Both moved from within the unit, every origin** (`bw15`-`bw45`, rung 5
+   with `rentform`'s rent regressors, weights people at risk). `hm_both`
+   leaves out couples who both moved from the same MIGPUMA, and in a unit with
+   fewer than two placed MIGPUMAs every couple who both moved from within it
+   did, so there `hm_both` is 0 by construction. Two ways around it:
+
+   | id | outcome | cells |
+   |---|---|---|
+   | bw15 | `hm_both` | the ambiguous movers' cells (2008 on): `sm35` on them, the reference |
+   | bw25 | `hb_nb` = `hm_both` + `h_amb_nb` | the same |
+   | bw35 | `hb_amb` = `hm_both` + `h_amb` | the same |
+   | bw45 | `hm_both` | the same, in units with two or more MIGPUMAs placed in them in each vintage (`mig2`), less rung-5 singletons |
+
+   `hb_nb` counts new couples who both moved from within the unit, from
+   different MIGPUMAs or (estimated) from the same one; `hb_amb` counts every
+   same-MIGPUMA cohabiting couple as new, the upper bound on that count. On the
+   same cells, b(`hb_nb`) = b(`hm_both`) + b(`h_amb_nb`) and b(`hb_amb`) =
+   b(`hb_nb`) + b(`h_amb_rel`), so `hb_amb` bounds the level from above but not
+   the slope. With `rentform = levels` each id also saves the sum of its three
+   rent coefficients (`lincom`, coef `rent_sum`): the slope on rent 1 log point
+   higher in t, t-1 and t-2 alike. `bw45` against `bw15` shows what the units
+   where `hm_both` is 0 by construction did to its slope. The number of
+   MIGPUMAs placed in each unit, by vintage, is `n_migpl` in `nc_smcells`
+   (`nmig_lo` and `mig2` in `ncd_cells`); section 4 checks that no cell has
+   `hm_both` > 0 where the unit has fewer than two that vintage.
 
 9. **Robustness checks are in `new_cohab_desc_checks.do`**, run after
    `new_cohab_desc.do`: coverage of the rent measures, rent growth over each
