@@ -285,6 +285,68 @@ new_cohab.do" part of its header.
    (`nmig_lo` and `mig2` in `ncd_cells`); section 4 checks that no cell has
    `hm_both` > 0 where the unit has fewer than two that vintage.
 
+   **The 2012 MIGPUMA redraw** (`smg<o><v>` and `smgr<o><v>`, `rentform`'s
+   rent regressors, weights people at risk). The same-metro outcomes depend
+   on MIGPUMA geography, which changed in 2012. How many local couples they
+   catch depends on how many MIGPUMAs are placed in the unit (`nmig_v`, the
+   count `bw45` uses: `hm_both` needs partners from two different ones) and on
+   how much of the unit those MIGPUMAs cover (`plshare_v`: a mover counts as
+   local only if their origin is placed). Both are fixed within a unit and
+   vintage and change at 2012, so each acts as a scale factor on the outcome.
+   In PPML a scale factor is additive in logs, so `lncnt` = ln(`nmig_v`) and
+   `lnpsh` = ln(`plshare_v`) can stand in for unit x age x vintage effects. In
+   the linear rows they only shift intercepts, so there they are a rough
+   check.
+
+   `plshare_v` (`migpl_sh` in `nc_smcells`) comes from the people the
+   placement itself uses: of those who moved within their own MIGPUMA
+   (MIGRATE1D 23) and live in the unit, pooled over the vintage's years, the
+   weighted share whose MIGPUMA is placed in the unit. They are the only
+   people whose current MIGPUMA the extracts give (the extracts hold
+   CPUMA0010, not the PUMA), and they are movers, like the origins being
+   placed. `migshare` is one threshold for every MIGPUMA, not a value by unit
+   and vintage, so it can't stand in. `nc_smcells` is rebuilt once to add
+   `migpl_sh`; its other counts don't change.
+
+   | variant | estimator | fixed effects | controls |
+   |---|---|---|---|
+   | l0 | linear (reghdfe) | unit x age + division x year x age (rung 5) | none |
+   | l1 | linear | the same | `lncnt`, `lnpsh` |
+   | p1 | PPML (ppmlhdfe) | the same | none |
+   | p2 | PPML | the same | `lncnt`, `lnpsh` |
+   | p3 | PPML | unit x age x vintage + division x year x age | none |
+
+   Outcomes o: 1 `hm_new`, 2 `hm_one`, 3 `hm_both`, 4 `hb_amb`. Reference rows
+   `smgr<o>p1` and `smgr<o>p3`, no controls: 1 `h_new`, 2 `h_one`, 3 `h_both`.
+   `hb_nb` and `h_amb_nb` are left out: they can be negative, and PPML needs
+   y >= 0. Cells: those in unit-vintages with two or more placed MIGPUMAs
+   (`s2`: both logs exist and `hm_both` isn't 0 by construction), within the
+   cells of the existing linear row for the same outcome (`sm15` and `sm25`
+   for `hm_new` and `hm_one`, `bw15` and `bw35` for `hm_both` and `hb_amb`,
+   `main15`-`main35` for the reference rows), less rung-5 singletons. If
+   every unit with two or more placed MIGPUMAs in one vintage has two or more
+   in the other, `s2` is `mig2` on these cells and `smg3l0` is `bw45`; section
+   4 checks it and prints the largest difference.
+
+   PPML (`_fpp`) runs `ppmlhdfe` on the count y x atrisk / 1,000 with
+   exposure atrisk, the same estimates as PPML on y weighted by atrisk. Its
+   coefficients are elasticities, saved with ymean = 1 so that `el` = b; the
+   outcome's own mean is in the table footer. Its N is the cells it kept
+   (after dropping groups whose outcome is 0 throughout and separated cells).
+   p-values use the normal when `ppmlhdfe` sets no `e(df_r)`, in `_fpp` and
+   `_lcsum`. With `rentform = levels` each id also saves the sum of its rent
+   coefficients. `ppmlhdfe` is optional: without it only l0 and l1 run.
+   Section 3 prints how many units' `nmig_v` changed between vintages (with
+   their share of people at risk), how many units' `plshare_v` moved by more
+   than 0.05, and the distribution of the change in `lncnt` and `lnpsh`.
+
+   Reading: P2 close to P3, the two controls do what the vintage effects do;
+   P2 close to P1, the redraw doesn't matter for that outcome. `lncnt` should
+   be positive for `hm_both`, and `lnpsh` positive for every `hm_` outcome; a
+   sign the other way means the controls pick up something else. L1 against
+   L0 is only a rough linear version: in levels the controls shift
+   intercepts rather than rescale.
+
 9. **Robustness checks are in `new_cohab_desc_checks.do`**, run after
    `new_cohab_desc.do`: coverage of the rent measures, rent growth over each
    length in its `fdk`, timing of rent (rent in t, in t-1, both, and leads),

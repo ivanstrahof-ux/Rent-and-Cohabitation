@@ -48,7 +48,8 @@
 *          check in new_cohab_desc_checks.do)
 *      1e. New cohabitations whose movers all moved within the unit, and
 *          couples who both moved from the same MIGPUMA within it, cohabiting
-*          and married (the same-metro rows)
+*          and married (the same-metro rows); and, by unit and vintage, how
+*          many MIGPUMAs are placed in the unit and how much of it they cover
 *   2a. ACS rent indexes (lnR_all, idx2)
 *
 * Writes to outdir. Also built by new_cohab.do, so either file builds them
@@ -987,6 +988,16 @@ if _rc | `rebuild' == 1 {
 *                  (the same in every cell of a unit and vintage). n_both_sm
 *                  needs two partners from different MIGPUMAs placed in the
 *                  unit, so it is 0 by construction where n_migpl < 2
+*       migpl_sh   the share of the unit's residents who live in a MIGPUMA
+*                  placed in it, in the year's MIGPUMA vintage (the same in
+*                  every cell of a unit and vintage), from the people the
+*                  placement below uses: of those who moved within their own
+*                  MIGPUMA and live in the unit now, the weighted share whose
+*                  MIGPUMA is placed in the unit. A mover counts as from within
+*                  the unit only if their origin is placed, so the same-metro
+*                  counts scale with it (new_cohab_desc.do's smg rows). Missing
+*                  if no one in the unit moved within their own MIGPUMA in that
+*                  vintage
 *     n_mamb_sm and n_marold need MARRINYR, asked from ACS 2008: missing before
 *     2008, and in every year without MARRINYR (it comes from every person
 *     extract or else from msupp, merged on year serial pernum).
@@ -1049,13 +1060,13 @@ else {
         local mrold : char _dta[nc_marsrc]
         if "`msold'" != "`migshare'" | "`mrold'" != "`smmsrc'" local need 1
         capture confirm variable n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old ///
-            n_migpl
+            n_migpl migpl_sh
         if _rc local need 1
     }
 }
 if `need' {
     di as txt _n "1e. Same-metro movers (migshare = `migshare'; MARRINYR from: `smmsrc')"
-    tempfile smw smr smstk smc smmap smmapsp smnmig msup
+    tempfile smw smr smstk smc smmap smmapsp smnmig smwu smplsh msup
     * smmuse: 1 = MARRINYR in the person extracts, 2 = from msupp, 0 = none.
     * smxv: what to read for it from each person extract
     local smmuse 0
@@ -1174,6 +1185,7 @@ if `need' {
         * residents, if that share is at least migshare
         use `smw', clear
         collapse (sum) w, by(vint migplac1 migpuma1 metro)
+        save `smwu'
         bysort vint migplac1 migpuma1: egen double wt = total(w)
         gen double msh = w / wt
         bysort vint migplac1 migpuma1 (msh): keep if _n == _N
@@ -1193,6 +1205,20 @@ if `need' {
         contract vint ounit, freq(n_migpl)
         rename ounit metro
         save `smnmig'
+        * The share of each unit's residents who live in a MIGPUMA placed in
+        * it, by vintage (migpl_sh), from the same people as the placement:
+        * those who moved within their own MIGPUMA, by MIGPUMA and the unit
+        * they live in now (smwu), against the placement itself (smmap)
+        use `smwu', clear
+        merge m:1 vint migplac1 migpuma1 using `smmap', keep(master match) nogen
+        gen double w_pl = w * (ounit == metro)
+        collapse (sum) w_pl w, by(vint metro)
+        gen double migpl_sh = w_pl / w
+        di as txt "Share of each unit's residents in MIGPUMAs placed in it (migpl_sh), by vintage"
+        di as txt "(across units, unweighted):"
+        tabstat migpl_sh, by(vint) statistics(n mean min p10 p50 p90 max) format(%6.3f)
+        keep vint metro migpl_sh
+        save `smplsh'
 
         * Each mover's origin unit, and their partner's or spouse's
         use `smr', clear
@@ -1255,12 +1281,15 @@ if `need' {
         * without MARRINYR
         quietly replace n_marold  = . if year < 2008 | !`smmuse'
         quietly replace n_mamb_sm = . if year < 2008 | !`smmuse'
-        * MIGPUMAs placed in the unit, in the year's vintage (0 if none)
+        * MIGPUMAs placed in the unit, in the year's vintage (0 if none), and
+        * the share of the unit's residents who live in them
         gen byte vint = year >= 2012
         merge m:1 metro vint using `smnmig', keep(master match) nogen
         quietly replace n_migpl = 0 if n_migpl == .
+        merge m:1 metro vint using `smplsh', keep(master match) nogen
         drop vint
         label var n_migpl   "MIGPUMAs placed in the unit, in the year's MIGPUMA vintage"
+        label var migpl_sh  "Share of the unit's residents in MIGPUMAs placed in it, year's vintage"
         label var n_one_sm  "Weighted people in new couples where one partner moved in, from within the unit"
         label var n_both_sm "Weighted people in new couples where both moved from different places in the unit"
         label var n_amb_sm  "Weighted cohabitants, both moved from the same MIGPUMA, placed in the unit"
