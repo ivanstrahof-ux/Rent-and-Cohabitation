@@ -42,6 +42,19 @@
 *      in c+1, c+2 and c+3, and summed; couples still cohabiting in a home they
 *      both lived in a year before; and all newlyweds from c to c+3.
 *
+*   N  All newlyweds one year later, wherever they live. Newlyweds in c+1 per
+*      new cohabitation in c, with no same-home condition, so an extra couple
+*      who married after moving again (within the unit) still counts, and no
+*      need to tell new couples from couples who relocated together. The cost:
+*      y now holds every marriage in c+1, not just the cohort's, so it is
+*      noisier, and rent in c must reach c+1 marriages only through the new
+*      couples of c. Checks on that: rent in c+1 held fixed; the same people
+*      one year older in c+1; a placebo with newlyweds in c-1, which the new
+*      couples of c can't produce; and c+1 less c-1. Benchmarks: the slope of
+*      c+1 newlyweds on new cohabitations that rent in c doesn't predict, by
+*      OLS (biased toward 0 by sampling error in the cells' counts) and with
+*      one half of the households' count instrumented by the other half's.
+*
 * Rent, as in new_cohab_desc.do's main results: log rent in c, c-1 and c-2
 * (rent_t, rent_t1, rent_t2), with unit x age and division x year x age fixed
 * effects (its rung 5, no MIGPUMA vintage effects). Every slope here is the
@@ -63,8 +76,10 @@
 * pooled counts on T1's cells, among cohabiting couples who set up a home
 * together in c (any origin): qbar = married in c+1, cbar = still cohabiting
 * there in c+1, rbar = qbar + cbar (still together in that home). M2-M4 and M8
-* use qbar per year as a rough reference. U rows: theta = -1 (U1, U2) or 0 (U3,
-* U4) is full substitution; 0 (U1, U2) or 1 (U3, U4) is none. For each row,
+* use qbar per year as a rough reference. N1-N3 and N5 use qbar too, as a
+* lower bound: qbar counts only marriages in the same home, N's y every
+* marriage. U rows: theta = -1 (U1, U2) or 0 (U3, U4) is full substitution;
+* 0 (U1, U2) or 1 (U3, U4) is none. For each row,
 * expect = bench x slope of x is the y slope the benchmark implies, and
 * texp = expect / SE says how many standard errors that would be. A texp well
 * below 2 means the row can't tell the benchmark from zero.
@@ -82,7 +97,10 @@
 * unit x year x single year of age); ncm_cells (unit x year x age group, with
 * every variable used, so any row can be rerun by hand); ncm_results (.dta and
 * .csv): for each row id, its first stage (coef fs), the follow-up slope (rf)
-* and theta.
+* and theta (N0, an OLS benchmark: coef ols).
+*
+* ncm_pcells built before the N rows lacks the half-sample counts (pop_h0,
+* pop_h1, n_new_h0, n_new_h1); the file then redoes the person pass by itself.
 *
 * Packages: reghdfe and ftools.
 *==============================================================================
@@ -349,14 +367,32 @@ end
 *                    householder moved into 13-23 months ago (MOVEDIN = 2), both
 *                    in it a year ago: cohabiting (d1c), married in the past 12
 *                    months (d1m), married longer (d1o)
-*    Built once (ncm_pcells); rebuild = 1 redoes it.
+*      halves        households split in two by SERIAL (even, odd), with people
+*                    (pop_h0, pop_h1) and new cohabitants (n_new_h0, n_new_h1)
+*                    in each: two independent estimates of the same rate, for
+*                    N6. Partners share a household, so a couple is never split.
+*    Built once (ncm_pcells); rebuild = 1 redoes it, and so does an ncm_pcells
+*    without the halves.
 *==============================================================================
 di as txt _n "{hline 78}" _n "1. Person pass" _n "{hline 78}"
 local pcore year serial perwt gq age marst sploc relate cpuma0010 migrate1d migrate1d_sp ///
     migplac1 migpuma1 migplac1_sp migpuma1_sp
 local need `rebuild'
 capture confirm file "`outdir'/ncm_pcells`tag'.dta"
-if _rc local need 1
+local nofile = _rc
+if `nofile' local need 1
+if !`nofile' {
+    * An ncm_pcells from before the N rows has no half-sample counts
+    quietly describe using "`outdir'/ncm_pcells`tag'.dta", varlist
+    local pvl `r(varlist)'
+    foreach v in pop_h0 pop_h1 n_new_h0 n_new_h1 {
+        local okv : list v in pvl
+        if !`okv' local need 1
+    }
+    if `need' & !`rebuild' {
+        di as txt "ncm_pcells`tag'.dta has no half-sample counts: redoing the person pass."
+    }
+}
 if `need' {
     * MARRINYR: in every person extract, or from msupp
     local inall 1
@@ -460,12 +496,21 @@ if `need' {
             gen double w_d1o    = perwt * (d1 & wedold)
             gen double w_cohab  = perwt * cohab
             gen double w_mar    = perwt * mar
+            * Halves of the households (N6): new cohabitants are p_new's people,
+            * one partner moved in or both moved from different places
+            gen byte   half     = mod(serial, 2)
+            gen byte   newc     = cohab & ((stay + stay_sp == 1) | (bothmv & dorig))
+            gen double w_pop_h0 = perwt * (half == 0)
+            gen double w_pop_h1 = perwt * (half == 1)
+            gen double w_new_h0 = perwt * (half == 0) * newc
+            gen double w_new_h1 = perwt * (half == 1) * newc
             gen byte one = 1
             collapse (sum) pop = perwt n_one = w_one n_both = w_both n_amb = w_amb ///
                 n_cstay = w_cstay n_bmv1 = w_bmv1 n_mstay = w_mstay n_mone = w_mone ///
                 n_mboth = w_mboth n_mreloc = w_mreloc n_many = w_many n_d1c = w_d1c ///
                 n_d1m = w_d1m n_d1o = w_d1o n_cohab = w_cohab n_mar = w_mar ///
-                (count) nobs = one, by(metro year age)
+                pop_h0 = w_pop_h0 pop_h1 = w_pop_h1 n_new_h0 = w_new_h0 ///
+                n_new_h1 = w_new_h1 (count) nobs = one, by(metro year age)
         }
         if `have' append using `acc'
         save `acc', replace
@@ -488,6 +533,10 @@ if `need' {
     label var n_d1o    "Home set up 13-23 months ago, both there a year ago: married longer"
     label var n_cohab  "Living with an unmarried partner"
     label var n_mar    "Married, spouse present"
+    label var pop_h0   "Weighted people, households with even SERIAL"
+    label var pop_h1   "Weighted people, households with odd SERIAL"
+    label var n_new_h0 "New cohabitants (n_one + n_both), households with even SERIAL"
+    label var n_new_h1 "New cohabitants (n_one + n_both), households with odd SERIAL"
     label var nobs     "Records"
     compress
     save "`outdir'/ncm_pcells`tag'.dta", replace
@@ -513,6 +562,26 @@ preserve
     }
 restore
 
+* Check: the halves add up to the whole (differences of 0), and each holds about
+* half the people
+preserve
+    use pop pop_h0 pop_h1 n_one n_both n_new_h0 n_new_h1 using ///
+        "`outdir'/ncm_pcells`tag'.dta", clear
+    quietly gen double _dp = abs(pop - pop_h0 - pop_h1)
+    quietly gen double _dn = abs(n_one + n_both - n_new_h0 - n_new_h1)
+    quietly summarize _dp
+    local dpop = r(max)
+    quietly summarize _dn
+    local dnew = r(max)
+    quietly summarize pop_h0, meanonly
+    local sh0 = r(sum)
+    quietly summarize pop, meanonly
+    di as txt _n "Check, halves of the households (even and odd SERIAL): largest absolute difference"
+    di as txt "  pop  " as res %14.3f `dpop'
+    di as txt "  new  " as res %14.3f `dnew'
+    di as txt "  Share of people in the even half: " as res %5.1f 100 * `sh0' / r(sum) as txt "%"
+restore
+
 * Check: MARRINYR by year
 preserve
     use year n_mstay n_mone n_mboth n_mreloc n_mar using "`outdir'/ncm_pcells`tag'.dta", clear
@@ -531,10 +600,15 @@ di as txt _n "{hline 78}" _n "2. Cells" _n "{hline 78}"
 use "`outdir'/ncm_pcells`tag'.dta", clear
 _agegrp "`agecuts'"
 keep if agegrp < .
-collapse (sum) pop n_* nobs, by(metro year agegrp)
+collapse (sum) pop pop_h0 pop_h1 n_* nobs, by(metro year agegrp)
 foreach v in one both amb cstay mstay mone mboth mreloc many d1c d1m d1o cohab mar {
     gen double p_`v' = 1000 * n_`v' / pop
 }
+* p_new from each half of the households (N6)
+gen double p_new_h0 = 1000 * n_new_h0 / pop_h0
+gen double p_new_h1 = 1000 * n_new_h1 / pop_h1
+label var p_new_h0 "New cohabitations, even-SERIAL households (per 1,000 of them)"
+label var p_new_h1 "New cohabitations, odd-SERIAL households (per 1,000 of them)"
 gen double p_new    = p_one + p_both
 gen double p_bany   = p_both + p_amb
 gen double p_mall   = p_mstay + p_mone + p_mboth + p_mreloc
@@ -588,6 +662,26 @@ label var rent_f1 "Log rent (`mainrent'), year c+1"
 gen byte rsample = rent_t < . & rent_t1 < . & rent_t2 < .
 label var rsample "Rent in c, c-1 and c-2 (as the main results' cells)"
 local rents rent_t rent_t1 rent_t2
+* N3: newlyweds in c+1 among the same people one year older. For each age a of
+* the cell's age group in c, people aged a+1 in c+1 (a1_mall, per 1,000 of
+* them; p_mall's measure). The person pass stops at 44, so for the oldest group
+* it covers ages 36-44 in c+1, without those turning 45.
+preserve
+    use metro year age pop n_mstay n_mone n_mboth n_mreloc ///
+        using "`outdir'/ncm_pcells`tag'.dta", clear
+    gen double n_mall1 = n_mstay + n_mone + n_mboth + n_mreloc
+    quietly replace year = year - 1                   // indexed by the cohort year c
+    quietly replace age  = age - 1                    //   and the age in c
+    _agegrp "`agecuts'"
+    quietly keep if agegrp < .
+    collapse (sum) pop n_mall1, by(metro year agegrp)
+    gen double a1_mall = 1000 * n_mall1 / pop if year + 1 >= 2008
+    keep metro year agegrp a1_mall
+    label var a1_mall "In c+1: newlyweds among the same people one year older (per 1,000)"
+    tempfile aged
+    save `aged'
+restore
+merge 1:1 metro year agegrp using `aged', keep(master match) nogen
 gen byte vint = year >= 2012                      // MIGPUMA vintage, as in new_cohab_desc.do
 egen long g_ma = group(metro agegrp)
 xtset g_ma year
@@ -608,6 +702,13 @@ gen double cum_mall  = p_mall + F1.p_mall + F2.p_mall + F3.p_mall
 label var cum_mstay "p_mstay summed over c+1 to c+3"
 label var cum_both  "p_both summed over c to c+2"
 label var cum_mall  "p_mall summed over c to c+3"
+* N rows: all newlyweds in c+1 wherever they live and, as a placebo, in c-1
+gen double f1_mall  = F1.p_mall
+gen double l1_mall  = L1.p_mall
+gen double dfl_mall = f1_mall - l1_mall
+label var f1_mall  "In c+1: p_mall, all newlyweds living with their spouse"
+label var l1_mall  "In c-1: p_mall (placebo)"
+label var dfl_mall "f1_mall - l1_mall"
 * Fixed effects of new_cohab_desc.do's main results, rung 5 (lad5): unit x age
 * and division x year x age, no MIGPUMA vintage effects. vintfe = 1 makes the
 * unit x age effects unit x age x vintage instead
@@ -690,6 +791,8 @@ di as txt "  turned into marriages within 3 years (Copen, Daniels and Mosher 201
 *    U  same year:   y and x in c
 *    T  one year:    y in c+1 (the cohort that set up a home in c), x in c
 *    M  three years: y in c+1, c+2, c+3 or summed, x in c (M4: summed c to c+2)
+*    N  one year:    all newlyweds in c+1 (placebo: c-1), x = new cohabitations
+*                    in c; every N row on the same cells (s_n)
 *    Rent as in new_cohab_desc.do's main results: log rent in c, c-1 and c-2
 *    (rents: rent_t rent_t1 rent_t2) in every regression, y's and x's alike,
 *    and every slope is the one on rent_t, rent in c with rent in c-1 and c-2
@@ -772,6 +875,60 @@ _ratio f3_cstay p_both `rents', h(`H') id(M7) sec(M) absorb(`fe') w(pop) ///
     spec("c+3: the same")
 _ratio cum_mall p_both `rents', h(`H') id(M8) sec(M) absorb(`fe') w(pop) bench(`qbar3') ///
     spec("All newlyweds, c to c+3 summed / new couples in c")
+
+di as txt _n "N. All newlyweds one year later, wherever they live"
+* One set of cells for every N row, so they compare directly: cohort years with
+* newlyweds in c-1 and c+1 (c = 2009 on), the aged outcome, rent in c+1 and both
+* halves' counts. x = p_new, per 1,000 people like y (not h_new, per 1,000 at
+* risk), so theta is newlyweds per new cohabitant. Each partner counts once in
+* y and in x, so an extra couple adds at most 1 per cohabitant: theta above 1
+* can't come from the extra couples marrying.
+gen byte s_n = rsample & p_new < . & f1_mall < . & l1_mall < . & a1_mall < . ///
+    & rent_f1 < . & p_new_h0 < . & p_new_h1 < .
+_ratio f1_mall p_new `rents' if s_n, h(`H') id(N1) sec(N) absorb(`fe') w(pop) bench(`qbar') ///
+    spec("c+1: all newlyweds living with their spouse / new cohabitations in c")
+_ratio f1_mall p_new `rents' rent_f1 if s_n, h(`H') id(N2) sec(N) absorb(`fe') w(pop) ///
+    bench(`qbar') spec("N1, holding rent in c+1 fixed")
+_ratio a1_mall p_new `rents' if s_n, h(`H') id(N3) sec(N) absorb(`fe') w(pop) bench(`qbar') ///
+    spec("N1, among the same people one year older in c+1")
+_ratio l1_mall p_new `rents' if s_n, h(`H') id(N4) sec(N) absorb(`fe') w(pop) ///
+    spec("Placebo: c-1 newlyweds / new cohabitations in c (should be about 0)")
+_ratio dfl_mall p_new `rents' if s_n, h(`H') id(N5) sec(N) absorb(`fe') w(pop) bench(`qbar') ///
+    spec("N1 - N4: c+1 less c-1 newlyweds / new cohabitations in c")
+
+* Benchmarks: the slope of c+1 newlyweds on new cohabitations that rent in c
+* doesn't predict (rent in c, c-1 and c-2 held fixed), the "other couples".
+* N0, OLS: sampling error in the cells' p_new biases it toward 0 (y comes from
+* another year's sample, so the error is classical), and it mixes every other
+* source of variation in p_new (in-migration, demographic shifts), each with its
+* own tie to marriages. So N1 against N0 is a Hausman-type contrast: a gap can
+* come from measurement error or from rent reaching marriages another way, not
+* only from different marriage rates.
+* N6: the odd-SERIAL half's p_new instrumented by the even half's. The halves'
+* sampling errors are independent, so this removes the bias toward 0. Its x
+* slope is the reliability of a half-sample p_new within cells; a weak first
+* stage means little of p_new's within-cell variation is more than noise.
+di as txt _n "N0: OLS benchmark, c+1 newlyweds on new cohabitations in c, rent held fixed"
+reghdfe f1_mall p_new `rents' if s_n [aw = pop], absorb(`fe') vce(cluster metro)
+tempvar so
+gen byte `so' = e(sample)
+local ob  = _b[p_new]
+local ose = _se[p_new]
+local op  = 2 * ttail(e(df_r), abs(`ob' / `ose'))
+local oN  = e(N)
+local oG  = e(N_clust)
+quietly summarize f1_mall if `so' [aw = pop]
+local oym = r(mean)
+quietly summarize p_new if `so' [aw = pop]
+local oxm = r(mean)
+quietly summarize year if `so', meanonly
+post `H' ("N0") ("N") ("f1_mall") ("p_new") ///
+    ("Benchmark: OLS of N1's y on new cohabitations in c, rent held fixed") ("ols") ///
+    (`ob') (`ose') (`op') (`oN') (`oG') (`oym') (`oxm') (.) (.) (.) (2.8 * `ose') ///
+    (.) (.) (.) (.) (.) (r(min)) (r(max))
+drop `so'
+_ratio f1_mall p_new_h1 p_new_h0 `rents' if s_n, h(`H') id(N6) sec(N) absorb(`fe') w(pop) ///
+    spec("Benchmark: N0 with odd-half p_new instrumented by even-half p_new")
 postclose `H'
 
 *==============================================================================
@@ -809,6 +966,12 @@ preserve
     tempfile thr
     save `thr'
 restore
+preserve
+    keep if coef == "ols"
+    keep id spec b se p N G ymean xmean
+    tempfile olr
+    save `olr'
+restore
 keep if coef == "rf"
 drop lo hi settype pbench                         // empty in the rf rows; theta's come next
 merge 1:1 id using `fsr', nogen
@@ -819,7 +982,8 @@ replace set95 = "[" + strtrim(string(lo, "%7.2f")) + ", " + strtrim(string(hi, "
     + "]" if settype == 1
 replace set95 = "outside (" + strtrim(string(lo, "%7.2f")) + ", " ///
     + strtrim(string(hi, "%7.2f")) + ")" if settype == 2
-gen int ord = real(substr(id, 2, .)) + 100 * (sec == "T") + 200 * (sec == "M")
+gen int ord = real(substr(id, 2, .)) + 100 * (sec == "T") + 200 * (sec == "M") ///
+    + 300 * (sec == "N")
 sort ord
 gen str44 row = substr(spec, 1, 44)
 format b se expect mde bx sex theta bench %7.3f
@@ -835,6 +999,18 @@ di as txt _n "B. Translation ratios: theta = y slope / x slope, extra y per extr
 di as txt "bx, sex: the first stage (slope of x and SE); fsF: its F; set95: Fieller 95% set;"
 di as txt "pbench: p-value of theta = bench."
 list id row bx sex fsF theta set95 bench pbench, noobs abbreviate(8) sepby(sec)
+preserve
+    use `olr', clear
+    if _N > 0 {
+        format b se %7.3f
+        format p %5.2f
+        format ymean xmean %7.2f
+        di as txt _n "C. OLS benchmark for the N rows: slope of c+1 newlyweds on new cohabitations"
+        di as txt "in c (rent in c, c-1 and c-2 held fixed). Compare with N6 (the same slope, rid"
+        di as txt "of sampling error) and with N1's theta."
+        list id b se p N G ymean xmean, noobs abbreviate(8)
+    }
+restore
 
 di as txt _n "Reading the summary"
 di as txt "  Associations, not effects of rent. c: the year the couples moved in. Slopes are"
@@ -850,6 +1026,17 @@ di as txt "    together; near 0: they don't. T5-T6 use every cohabiting couple w
 di as txt "    moved as x, matching the cohort exactly; T7-T8 hold rent in c+1 fixed."
 di as txt "  M: qbar per year is a rough reference beyond c+1 (couples who move again drop"
 di as txt "    out of the same-home measures)."
+di as txt "  N, all newlyweds in c+1 wherever they live, per new cohabitation in c, on one"
+di as txt "    set of cells. qbar is a lower bound here (it counts only same-home"
+di as txt "    marriages). theta above 1 can't be the extra couples marrying."
+di as txt "    N4 is a placebo: the new couples of c can't marry in c-1, so its theta"
+di as txt "    should be about 0. If it is close to N1's, N1 reflects high-rent years"
+di as txt "    being high-marriage years, not conversion; N5 (N1 - N4) nets that out."
+di as txt "    N0 (OLS, part C) and N6 (split-half IV) are the slope on new cohabitations"
+di as txt "    that rent in c doesn't predict. N0 is biased toward 0 by sampling error,"
+di as txt "    N6 isn't; N6's x slope is the reliability of a half-sample p_new. N1 vs"
+di as txt "    N6 differing can mean different marriage rates or rent reaching marriages"
+di as txt "    another way; N4 tells which is likelier."
 di as txt "  texp well below 2: the row can't tell its benchmark from zero, whatever its p."
 di as txt "  A set 'outside (lo, hi)' or 'every value': the first stage isn't significant"
 di as txt "    on that row's cells, so the data don't bound theta."
