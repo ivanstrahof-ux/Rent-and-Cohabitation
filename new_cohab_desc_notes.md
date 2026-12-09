@@ -203,6 +203,16 @@ new_cohab.do" part of its header.
    and with log income in year t added (`smi<o>5`, compared with the income
    rows' rung 5).
 
+   The code is in `new_cohab_desc_samemetro.do`: the same-metro outcomes and
+   the MIGPUMA counts and shares by unit and vintage, every same-metro row
+   (sm, smi, the ambiguous movers, bw, smg and smgr), their tables and the
+   notes on reading them. `new_cohab_desc.do` includes it four times, with
+   the local `smpart` naming the part (cells, rows, tables, notes), each time
+   at the top level between its quietly blocks: Stata warns against
+   `include` inside a program and doesn't say how it behaves inside a block
+   or loop. The headline table's Same metro and Ambiguous rows, and the
+   `_lcsum` and `_fpp` programs, stay in `new_cohab_desc.do`.
+
    A mover's origin is known only as a migration PUMA (MIGPLAC1 state +
    MIGPUMA1, 2000-based before 2012 and 2010-based from 2012), which doesn't
    nest in the units. `new_cohab_desc_build.do` (section 1e, `nc_smcells`)

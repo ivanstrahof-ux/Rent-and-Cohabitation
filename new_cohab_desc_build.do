@@ -962,10 +962,10 @@ if _rc | `rebuild' == 1 {
 
 *------------------------------------------------------------------------------
 * 1e. Same-metro movers, by unit x year x single year of age
-*     (new_cohab_desc.do's same-metro rows). Same persons (aged `alo'-`ahi'),
-*     filters and definitions as nc_popcells, so n_one_sm, n_both_sm and
-*     n_amb_sm are parts of n_one, n_both and n_amb. Each person counts once,
-*     in their own age group, in every count here.
+*     (the same-metro rows, new_cohab_desc_samemetro.do). Same persons (aged
+*     `alo'-`ahi'), filters and definitions as nc_popcells, so n_one_sm,
+*     n_both_sm and n_amb_sm are parts of n_one, n_both and n_amb. Each
+*     person counts once, in their own age group, in every count here.
 *       n_one_sm   people in new couples where one partner moved in, from
 *                  within the unit
 *       n_both_sm  people in new couples where both moved, from different
@@ -995,9 +995,8 @@ if _rc | `rebuild' == 1 {
 *                  MIGPUMA and live in the unit now, the weighted share whose
 *                  MIGPUMA is placed in the unit. A mover counts as from within
 *                  the unit only if their origin is placed, so the same-metro
-*                  counts scale with it (new_cohab_desc.do's smg rows). Missing
-*                  if no one in the unit moved within their own MIGPUMA in that
-*                  vintage
+*                  counts scale with it (the smg rows). Missing if no one in
+*                  the unit moved within their own MIGPUMA in that vintage
 *     n_mamb_sm and n_marold need MARRINYR, asked from ACS 2008: missing before
 *     2008, and in every year without MARRINYR (it comes from every person
 *     extract or else from msupp, merged on year serial pernum).
