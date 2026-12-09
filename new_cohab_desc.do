@@ -53,7 +53,10 @@
 *                years, relative to the rest of its division in the same year.
 *                Each b holds the other two years' rent fixed. The alt
 *                (tenure), income and moves rows use the same rents and
-*                ladder; the same-metro rows use the same rents at rung 5.
+*                ladder; the same-metro rows use the same rents at rung 5,
+*                and the smg rows also by PPML (ppmlhdfe), with log placed
+*                MIGPUMA count and log placed share by vintage as controls
+*                for the 2012 MIGPUMA redraw (section 3, SAME-METRO block).
 *                rentform = diff swaps the three levels for the two changes
 *                in log rent, in every one of these rows (the full tables):
 *                  h[u,t,a] = c1 (lnR[u,t] - lnR[u,t-1])
@@ -147,10 +150,16 @@
 *                  relocations and new neighbor couples) the same way; and
 *                  every couple who both moved from within the unit (bw:
 *                  hb_nb, hb_amb, and hm_both in units with two or more
-*                  placed MIGPUMAs), with the sum of the rent coefficients
+*                  placed MIGPUMAs), with the sum of the rent coefficients;
+*                  and the 2012 MIGPUMA redraw (smg: hm_new, hm_one, hm_both
+*                  and hb_amb in unit-vintages with two or more placed
+*                  MIGPUMAs, linear and PPML, without and with log placed
+*                  count and log placed share by vintage, lncnt and lnpsh,
+*                  and PPML with unit x age x vintage effects; smgr: PPML
+*                  for h_new, h_one and h_both on the same cells, to compare)
 *      Each group's comment block in section 3 says what its id digits
 *      mean. main's regressions are saved with the helper _post, the others
-*      run with _fp.
+*      run with _fp (the smg rows' PPML columns with _fpp).
 *   4. Summary: a headline table of key rows from across the groups, then
 *      each group's full table. Also written to its own short log.
 *
@@ -160,7 +169,8 @@
 * new_cohab_desc_checks.do reads ncd_cells and ncd_exposures, and the
 * settings this run used, which are stored in ncd_cells.
 *
-* Packages: reghdfe and ftools.
+* Packages: reghdfe and ftools; ppmlhdfe for the smg rows' PPML columns
+* (optional: without it they are skipped, and the linear smg rows still run).
 *==============================================================================
 clear
 set more off
@@ -569,29 +579,36 @@ program define _post
     c_local fp_ym `ym'
 end
 
-* _lcsum: after _fp or _post, save the sum of coefficients of the regression
-* in e() (lincom) as one more row of the same id: coef rent_sum, key 0. With
-* the rent regressors rent_t rent_t1 rent_t2 (rentform = levels), the slope on
-* rent 1 log point higher in all three years, t, t-1 and t-2. Same N,
-* clusters, outcome mean (so el = sum / mean) and years as the regression;
-* p from the t distribution with e(df_r) degrees of freedom, as in _post.
+* _lcsum: after _fp, _fpp or _post, save the sum of coefficients of the
+* regression in e() (lincom) as one more row of the same id: coef rent_sum,
+* key 0. With the rent regressors rent_t rent_t1 rent_t2 (rentform = levels),
+* the slope on rent 1 log point higher in all three years, t, t-1 and t-2.
+* Same N, clusters, outcome mean (so el = sum / mean) and years as the
+* regression; p from the t distribution with e(df_r) degrees of freedom, as
+* in _post, or from the normal where e(df_r) isn't set (ppmlhdfe). After
+* _fpp give dep(), the outcome's name (e(depvar) is the count cnt), and
+* ym(1), the mean _fpp saves, so that el is the sum itself.
 *     _lcsum, h(handle) id(bw25) sec(samemetro) spec("description") ///
-*         coefs(rent_t rent_t1 rent_t2) [rent(lnR_all)]
+*         coefs(rent_t rent_t1 rent_t2) [rent(lnR_all) dep(hm_new) ym(1)]
 capture program drop _lcsum
 program define _lcsum
-    syntax, H(name) ID(string) SEC(string) SPEC(string) COEFs(string) [RENT(string)]
+    syntax, H(name) ID(string) SEC(string) SPEC(string) COEFs(string) [RENT(string) ///
+        DEP(string) YM(string)]
     local y `e(depvar)'
     local wexp
     if "`e(wtype)'" != "" local wexp [`e(wtype)' `e(wexp)']
     tempvar s
     quietly gen byte `s' = e(sample)
-    quietly summarize `y' if `s' `wexp'
-    local ym = r(mean)
+    if "`ym'" == "" {
+        quietly summarize `y' if `s' `wexp'
+        local ym = r(mean)
+    }
     quietly summarize year if `s', meanonly
     local ylo = r(min)
     local yhi = r(max)
     local N  = e(N)
     local G  = e(N_clust)
+    if `G' >= . local G = e(N_clust1)
     local df = e(df_r)
     local coefs : list retokenize coefs
     local expr : subinstr local coefs " " " + ", all
@@ -599,11 +616,101 @@ program define _lcsum
     local b  = r(estimate)
     local se = r(se)
     local p  = .
-    if `se' < . & `se' > 0 local p = 2 * ttail(`df', abs(`b' / `se'))
-    post `h' ("`id'") ("`sec'") ("`y'") ("`rent'") ("`spec'") ("rent_sum") (0) (`b') ///
+    if `se' < . & `se' > 0 {
+        if `df' < . local p = 2 * ttail(`df', abs(`b' / `se'))
+        else        local p = 2 * normal(-abs(`b' / `se'))
+    }
+    if "`dep'" == "" local dep `y'
+    post `h' ("`id'") ("`sec'") ("`dep'") ("`rent'") ("`spec'") ("rent_sum") (0) (`b') ///
         (`se') (`p') (`N') (`G') (`ym') (.) (.) (`ylo') (`yhi')
     di as txt "            " %-50s "sum: `expr'" " b = " as res %9.3f `b' as txt " (" ///
         as res %8.3f `se' as txt ")"
+end
+
+* _fpp ("fit and post", PPML): the smg rows' PPML columns. Runs ppmlhdfe
+* quietly on the outcome as a count and saves it as _post saves a regression:
+* one line printed, one row per regressor in the results file.
+*
+*     _fpp y x1 [x2 ...] [if], h(handle) id(smg1p1) sec(samemetro) ///
+*         absorb(<FE>) w(atrisk) spec("description") [rent(lnR_all) dep(hm_new) ///
+*         vce(cluster metro)]
+*
+* y is a rate per 1,000 of w (w: the weight of y's linear row). _fpp makes it
+* a count, cnt = y x w / 1,000 (left in memory), and runs, quietly,
+*
+*     ppmlhdfe cnt x1 x2 ... [if], exposure(w) absorb(<FE>) vce(cluster metro)
+*
+* which gives the same estimates as PPML on y weighted by w (the 1/1,000 only
+* moves the constant, which the fixed effects absorb). Each b is an
+* elasticity: the proportional change in y per log point of the regressor.
+* Saved with ymean = 1, so section 4's el (b / ymean) is b itself and mde_el
+* is 2.8 x SE, as the mov rows' elasticities once were; xsd is left missing.
+* N is e(N), the cells ppmlhdfe used after dropping singletons, separated
+* cells and groups whose outcome is 0 throughout. p from the t distribution
+* with e(df_r) degrees of freedom if ppmlhdfe sets it, from the normal if
+* not. Sets fp_ok and fp_ym in the caller (fp_ym: y's own mean, weighted by
+* w, on the cells used, for section 4's footer) and leaves the estimates in
+* e(), for _lcsum (with dep() and ym(1)).
+capture program drop _fpp
+program define _fpp
+    syntax varlist(min=2 numeric) [if], H(name) ID(string) SEC(string) SPEC(string) ///
+        ABSorb(string) W(varname) [RENT(string) DEP(string) VCE(string)]
+    gettoken y x : varlist
+    if "`vce'" == "" local vce cluster metro
+    capture drop cnt
+    quietly gen double cnt = `y' * `w' / 1000
+    label var cnt "`y' x `w' / 1,000: the outcome of the PPML rows, as a count"
+    capture quietly ppmlhdfe cnt `x' `if', exposure(`w') absorb(`absorb') vce(`vce')
+    if _rc {
+        noisily di as error "  `id': ppmlhdfe failed (rc = " _rc "): `spec'"
+        c_local fp_ok 0
+        exit
+    }
+    if e(converged) == 0 noisily di as error "  `id': ppmlhdfe did not converge: `spec'"
+    local N  = e(N)
+    local G  = e(N_clust)
+    if `G' >= . local G = e(N_clust1)
+    local df = e(df_r)
+    tempvar s
+    quietly gen byte `s' = e(sample)
+    quietly count if `s'
+    if r(N) != `N' noisily di as txt "  `id': e(sample) holds " r(N) " cells, e(N) = `N'"
+    quietly summarize `y' if `s' [aw = `w']
+    local ym = r(mean)
+    quietly summarize year if `s', meanonly
+    local ylo = r(min)
+    local yhi = r(max)
+    if "`dep'" == "" local dep `y'
+    local first 1
+    foreach v of local x {
+        local b  = .
+        local se = .
+        capture local b  = _b[`v']
+        capture local se = _se[`v']
+        if `se' == 0 {
+            local b  = .
+            local se = .
+        }
+        local p = .
+        if `se' < . {
+            if `df' < . local p = 2 * ttail(`df', abs(`b' / `se'))
+            else        local p = 2 * normal(-abs(`b' / `se'))
+        }
+        post `h' ("`id'") ("`sec'") ("`dep'") ("`rent'") ("`spec'") ("`v'") (`first') (`b') ///
+            (`se') (`p') (`N') (`G') (1) (.) (.) (`ylo') (`yhi')
+        if `first' {
+            di as txt "  " %-9s "`id'" " " %-50s substr("`spec'", 1, 50) " b = " ///
+                as res %9.3f `b' as txt " (" as res %8.3f `se' as txt ")  N = " ///
+                as res %8.0fc `N' as txt "  G = " as res `G'
+            local first 0
+        }
+        else {
+            di as txt "            " %-50s "`v'" " b = " as res %9.3f `b' as txt " (" ///
+                as res %8.3f `se' as txt ")"
+        }
+    }
+    c_local fp_ok 1
+    c_local fp_ym `ym'
 end
 
 * _hl: mark one results row for section 4's headline table
@@ -636,18 +743,28 @@ end
 * labelled "Log rent, year t" etc., changes in rent (_d1, _d2, with rentform
 * = diff) "Log rent, t minus t-1" and "Log rent, t-1 minus t-2"; linc "Log
 * income, year t"; bartik_t and bartik_t1 "Bartik shock, year t" and "year
-* t-1" (ctlset = inc bartik); rent_sum (_lcsum) "Sum: rent t + t-1 + t-2".
+* t-1" (ctlset = inc bartik); rent_sum (_lcsum) "Sum: rent t + t-1 + t-2";
+* lncnt and lnpsh (the smg rows' controls) by name.
+* Options for the smg tables, which mix linear and PPML columns:
+*   elast()  ids whose b is already an elasticity (PPML): no [el] line
+*   means()  one value per id in ids(), shown as the outcome mean in place of
+*            ymean ("." keeps ymean): the PPML rows save ymean = 1
+*   ctl()    controls: one more footer row, Yes where the column has a row
+*            for the first of them
 * Inside a
 * quietly block, call it with noi: a noisily inside a program can't undo a
 * quietly from outside it, so without noi nothing is shown.
 *     noi _rtab, ids(main11 main12 main13 main14 main15) coefs(rent_t rent_t1 rent_t2) ///
-*         title("Main results: h_new") [heads(h_new h_one ...)]
+*         title("Main results: h_new") [heads(h_new h_one ...) elast(ids) ///
+*         means(. . 1.234 ...) ctl(lncnt lnpsh)]
 capture program drop _rtab
 program define _rtab
-    syntax, IDs(string) COEFs(string) TItle(string) [HEADs(string)]
+    syntax, IDs(string) COEFs(string) TItle(string) [HEADs(string) ELAST(string) ///
+        MEANs(string) CTL(string)]
     * The columns that were run
     local keep
     local hk
+    local mk
     local j 0
     foreach id of local ids {
         local ++j
@@ -656,10 +773,13 @@ program define _rtab
             local keep `keep' `id'
             local h : word `j' of `heads'
             local hk `hk' `h'
+            local m : word `j' of `means'
+            local mk `mk' `m'
         }
     }
     local ids `keep'
     local heads `hk'
+    local means `mk'
     local nc : word count `ids'
     if `nc' == 0 exit
     local lw 26                                         // label column width
@@ -711,6 +831,8 @@ program define _rtab
             if "`c'" == "bartik_t"  local lab "Bartik shock, year t"
             if "`c'" == "bartik_t1" local lab "Bartik shock, year t-1"
             if "`c'" == "rent_sum"  local lab "Sum: rent t + t-1 + t-2"
+            if "`c'" == "lncnt"     local lab "lncnt: log placed MIGPUMAs"
+            if "`c'" == "lnpsh"     local lab "lnpsh: log placed share"
             forvalues j = 1/`nc' {
                 local id : word `j' of `ids'
                 foreach v in b se p el {
@@ -735,7 +857,9 @@ program define _rtab
             }
             di ""
             forvalues j = 1/`nc' {
-                if `el`j'' < . {
+                local id : word `j' of `ids'
+                local ise : list id in elast
+                if `el`j'' < . & !`ise' {
                     local t = "[" + strtrim(string(`el`j'', "%9.3f")) + "]"
                     di _col(`pos`j'') as txt %10s "`t'" _c
                 }
@@ -753,12 +877,28 @@ program define _rtab
             }
             di ""
         }
+        if "`ctl'" != "" {
+            local c1 : word 1 of `ctl'
+            di as txt "Controls: `ctl'" _c
+            forvalues j = 1/`nc' {
+                local id : word `j' of `ids'
+                quietly count if id == "`id'" & coef == "`c1'"
+                local isin = r(N) > 0
+                di _col(`pos`j'') as txt %10s cond(`isin', "Yes", "No") _c
+            }
+            di ""
+        }
         foreach v in N G ymean ylo yhi {
             forvalues j = 1/`nc' {
                 local id : word `j' of `ids'
                 quietly summarize `v' if id == "`id'", meanonly
                 local `v'`j' = r(mean)
             }
+        }
+        * means(): the outcome mean to show in place of ymean ("." keeps it)
+        forvalues j = 1/`nc' {
+            local m : word `j' of `means'
+            if !inlist("`m'", "", ".") local ymean`j' = `m'
         }
         di as txt "N (cells)" _c
         forvalues j = 1/`nc' {
@@ -1007,8 +1147,8 @@ quietly {
     local hasmar 0
     if `hassmc' {
         merge 1:1 metro year age using "`outdir'/nc_smcells`tag'.dta", ///
-            keepusing(n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old n_migpl) ///
-            keep(master match) nogen
+            keepusing(n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old n_migpl ///
+            migpl_sh) keep(master match) nogen
         * nc_smcells holds every cell with people in it; zero in any other
         foreach v in n_one_sm n_both_sm n_amb_sm n_coh_old {
             replace `v' = 0 if `v' == .
@@ -1018,14 +1158,15 @@ quietly {
         local hasmar = r(N) > 0
     }
     else {
-        foreach v in n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old n_migpl {
+        foreach v in n_one_sm n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old n_migpl migpl_sh {
             gen double `v' = .
         }
     }
     _agegrp "`agecuts'"
     keep if agegrp < .
     collapse (sum) pop n_single n_one n_both n_amb n_new_r n_new_o n_mar n_sin n_one_sm ///
-        n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old nobs (max) n_migpl, by(metro year agegrp)
+        n_both_sm n_amb_sm n_mamb_sm n_marold n_coh_old nobs (max) n_migpl migpl_sh, ///
+        by(metro year agegrp)
     * collapse turns missing into 0: MARRINYR starts in 2008
     replace n_marold  = . if year < 2008 | !`hasmar'
     replace n_mamb_sm = . if year < 2008 | !`hasmar'
@@ -1112,18 +1253,56 @@ quietly {
     * MIGPUMAs placed in the unit (n_migpl, in the cell's vintage;
     * new_cohab_desc_build.do, section 1e). hm_both needs two partners from
     * different MIGPUMAs placed in the unit, so it is 0 by construction in a
-    * unit and vintage with fewer than two. nmig_lo: the unit's count in the
-    * vintage with fewer; mig2 = 1 for units with two or more in each vintage,
-    * the only units where hm_both can be nonzero in every year (missing
-    * otherwise, so that _lsamp's need() can use it: bw45)
-    tempvar nmv
-    bysort metro vint: egen `nmv' = max(n_migpl)
-    bysort metro: egen nmig_lo = min(`nmv')
-    drop `nmv'
+    * unit and vintage with fewer than two. nmig_v: the unit's count in the
+    * cell's vintage, in every cell of the unit and vintage (also the smg
+    * rows' lncnt, below); nmig_lo: the unit's count in the vintage with
+    * fewer; mig2 = 1 for units with two or more in each vintage, the only
+    * units where hm_both can be nonzero in every year (missing otherwise, so
+    * that _lsamp's need() can use it: bw45)
+    bysort metro vint: egen nmig_v = max(n_migpl)
+    bysort metro: egen nmig_lo = min(nmig_v)
     gen byte mig2 = 1 if nmig_lo >= 2 & nmig_lo < .
     label var n_migpl "MIGPUMAs placed in the unit, in the cell's MIGPUMA vintage"
+    label var nmig_v  "MIGPUMAs placed in the unit, by unit x vintage"
     label var nmig_lo "MIGPUMAs placed in the unit, in the vintage with fewer"
     label var mig2    "1 = unit has 2+ MIGPUMAs placed in it in each vintage (missing otherwise)"
+
+    * The 2012 MIGPUMA redraw by unit and vintage: the smg rows' controls
+    * (section 3, SAME-METRO block). vint = 1 from 2012.
+    *   nmig_v     MIGPUMAs placed in the unit (above): hm_both needs partners
+    *              from two different ones
+    *   plshare_v  the share of the unit's residents who live in a MIGPUMA
+    *              placed in it (migpl_sh; new_cohab_desc_build.do, section
+    *              1e): a mover counts as local only if their origin is placed.
+    *              From the people the placement itself uses: of those who
+    *              moved within their own MIGPUMA (MIGRATE1D 23) and live in
+    *              the unit, pooled over the vintage's years, the weighted
+    *              share whose MIGPUMA is placed in the unit. They are the only
+    *              people whose current MIGPUMA the extracts give (they hold
+    *              CPUMA0010, not the PUMA), and they are movers, like the
+    *              origins being placed. migshare is one threshold for every
+    *              MIGPUMA, not a value by unit and vintage, so it can't stand in
+    *   lncnt      ln(nmig_v), missing where no MIGPUMA is placed
+    *   lnpsh      ln(plshare_v)
+    *   s2         1 in unit-vintages with nmig_v >= 2, where both logs exist and
+    *              hm_both isn't 0 by construction (missing otherwise, for
+    *              _lsamp's need())
+    * Each holds one value per unit and vintage: assert that the cells' counts
+    * and shares agree with it, and that it doesn't vary within unit x vintage
+    bysort metro vint: egen double plshare_v = max(migpl_sh)
+    gen double lncnt = ln(nmig_v)
+    gen double lnpsh = ln(plshare_v)
+    gen byte s2 = 1 if nmig_v >= 2 & nmig_v < .
+    label var migpl_sh  "Share of the unit's residents in MIGPUMAs placed in it, cell's vintage"
+    label var plshare_v "Share of the unit's residents in MIGPUMAs placed in it, by unit x vintage"
+    label var lncnt     "Log MIGPUMAs placed in the unit, ln(nmig_v)"
+    label var lnpsh     "Log share of the unit's residents in its placed MIGPUMAs, ln(plshare_v)"
+    label var s2        "1 = unit-vintage with 2+ placed MIGPUMAs (missing otherwise): the smg rows"
+    assert n_migpl  == nmig_v    if n_migpl  < .
+    assert migpl_sh == plshare_v if migpl_sh < .
+    foreach v in nmig_v plshare_v lncnt lnpsh {
+        bysort metro vint (`v'): assert `v'[1] == `v'[_N]
+    }
 
     * The main rent measure and prices, under short names
     gen double rent  = `mainrent'_x               // log rent, year t or mean of t-1 and t (rtime)
@@ -1676,6 +1855,47 @@ quietly {
     * levels coefficients sum to 0 by construction) or t and t1 (one
     * coefficient). Without MARRINYR, bw25 is skipped and amsample is h_amb's
     * cells (2007 on).
+    *
+    * The 2012 MIGPUMA redraw (smg rows). hm_new, hm_one, hm_both, h_amb and the
+    * hb_ outcomes depend on MIGPUMA geography, which changed in 2012. How many
+    * local couples they catch depends on how many MIGPUMAs are placed in the
+    * unit (nmig_v: hm_both needs partners from two different ones) and on how
+    * much of the unit those placed MIGPUMAs cover (plshare_v: a mover counts
+    * as local only if their origin is placed). Both are fixed within a unit
+    * and vintage and change at 2012 (built with the cells, above), so each
+    * acts as a scale factor on the outcome. In PPML a scale factor is
+    * additive in logs, so lncnt = ln(nmig_v) and lnpsh = ln(plshare_v) can
+    * stand in for unit x age x vintage effects. In the linear rows they only
+    * shift intercepts, so there they are a rough check. rentform's rent
+    * regressors, weights people at risk, SEs clustered by unit:
+    *   smg<o><v>  outcome o (1 hm_new, 2 hm_one, 3 hm_both, 4 hb_amb),
+    *              variant v:
+    *     l0  linear (reghdfe, _fp), rung 5: the baseline for these cells
+    *     l1  l0 + lncnt + lnpsh
+    *     p1  PPML (ppmlhdfe, _fpp), rung-5 fixed effects
+    *     p2  p1 + lncnt + lnpsh
+    *     p3  PPML, unit x age x vintage + division x year x age effects
+    *   smgr<o><v>  reference rows, no controls: p1 and p3 for h_new (o = 1),
+    *              h_one (2) and h_both (3), to compare the same-metro
+    *              elasticities with every mover's
+    * Samples: s2 (cells in unit-vintages with nmig_v >= 2, so both logs exist
+    * and hm_both isn't 0 by construction) intersected with the cells of the
+    * existing linear row for the same outcome, less rung-5 singletons
+    * (_lsamp), the same cells in every variant: sgsample (smsample's cells,
+    * sm15 and sm25) for hm_new and hm_one; sgasample (amsample's, bw15 and
+    * bw35) for hm_both and hb_amb; sgrsample (lsample's, main15-main35) for
+    * the reference rows. If every unit with 2+ placed MIGPUMAs in one vintage
+    * has 2+ in the other, s2 is mig2 on these cells, sgasample is bwsample and
+    * smg3l0 is bw45; section 4 checks it. PPML drops the cells of groups whose
+    * outcome is 0 throughout (and cells separated by the regressors), so its
+    * N can be below l0's on the same sample: the N saved is the one ppmlhdfe
+    * used. PPML coefficients are elasticities, saved with ymean = 1 so that
+    * el = b (the outcome's own mean, on PPML's cells, is in section 4's
+    * footer); the linear ones are per 1,000 at risk, el = b / mean. hb_nb and
+    * h_amb_nb are left out: they can be negative, and PPML needs y >= 0. With
+    * rentform = levels each id also saves the sum of its rent coefficients
+    * (_lcsum, coef rent_sum). The PPML rows need ppmlhdfe (skipped without
+    * it); l0 and l1 run either way.
     *------------------------------------------------------------------------------
     local dosm 0
     capture confirm variable hm_new
@@ -1804,6 +2024,164 @@ quietly {
         }
         count if n_migpl < 2 & n_both_sm > 0 & n_both_sm < .
         local bw_bad = r(N)
+
+        * The 2012 MIGPUMA redraw (smg rows; see the comment block above).
+        * First, how much the redraw moved each unit's geography (always
+        * shown; section 4 repeats the counts): units whose nmig_v changed
+        * between vintages, and their share of people at risk (all cells,
+        * every year); units whose plshare_v moved by more than 0.05; units
+        * with 2+ placed MIGPUMAs in one vintage only (where s2 and mig2 part);
+        * and the change in lncnt and lnpsh across units
+        preserve
+            keep metro vint nmig_v plshare_v lncnt lnpsh atrisk
+            collapse (max) nmig_v plshare_v lncnt lnpsh (sum) atrisk, by(metro vint)
+            reshape wide nmig_v plshare_v lncnt lnpsh atrisk, i(metro) j(vint)
+            foreach v in nmig_v plshare_v lncnt lnpsh atrisk {
+                foreach k in 0 1 {
+                    capture confirm variable `v'`k'
+                    if _rc gen double `v'`k' = .
+                }
+            }
+            egen double atr = rowtotal(atrisk0 atrisk1)
+            gen byte both = nmig_v0 < . & nmig_v1 < .
+            gen byte chn  = both & nmig_v1 != nmig_v0
+            gen byte chp  = plshare_v0 < . & plshare_v1 < . & abs(plshare_v1 - plshare_v0) > 0.05
+            gen byte one2 = both & ((nmig_v0 >= 2) != (nmig_v1 >= 2))
+            gen byte two2 = both & nmig_v0 >= 2 & nmig_v1 >= 2
+            gen double dlncnt = lncnt1 - lncnt0
+            gen double dlnpsh = lnpsh1 - lnpsh0
+            label var dlncnt "Change in lncnt, vintage 0 to 1"
+            label var dlnpsh "Change in lnpsh, vintage 0 to 1"
+            count if both
+            local gu_n = r(N)
+            summarize atr if both, meanonly
+            local at0 = r(sum)
+            foreach c in chn chp one2 {
+                count if `c'
+                local gu_`c' = r(N)
+                summarize atr if `c', meanonly
+                local gu_s`c' = cond(`at0' > 0, 100 * r(sum) / `at0', .)
+            }
+            noisily di as txt _n "The 2012 MIGPUMA redraw by unit (the smg rows' controls), vintage 0 (to 2011)"
+            noisily di as txt "against 1 (from 2012), over the " as res `gu_n' as txt " units with cells in both."
+            noisily di as txt "% at risk: their share of those units' people at risk, all cells, every year."
+            noisily di as txt "  placed MIGPUMAs (nmig_v) changed:            " as res %5.0f `gu_chn' ///
+                as txt " units, " as res %5.1f `gu_schn' as txt "% at risk"
+            noisily di as txt "  placed share (plshare_v) moved by over 0.05: " as res %5.0f `gu_chp' ///
+                as txt " units, " as res %5.1f `gu_schp' as txt "% at risk"
+            noisily di as txt "  2+ placed MIGPUMAs in one vintage only:      " as res %5.0f `gu_one2' ///
+                as txt " units, " as res %5.1f `gu_sone2' as txt "% at risk (smg3l0 = bw45 needs 0)"
+            noisily di as txt "Change in lncnt and lnpsh from vintage 0 to 1, across units: every unit with"
+            noisily di as txt "both defined, then the units with 2+ placed MIGPUMAs in each vintage (whose"
+            noisily di as txt "changes are what identify the controls under unit x age effects)."
+            count if dlncnt < . | dlnpsh < .
+            if r(N) > 0 noisily tabstat dlncnt dlnpsh, ///
+                statistics(n mean sd min p10 p25 p50 p75 p90 max) columns(statistics) format(%7.3f)
+            count if two2 & (dlncnt < . | dlnpsh < .)
+            if r(N) > 0 noisily tabstat dlncnt dlnpsh if two2, ///
+                statistics(n mean sd min p10 p25 p50 p75 p90 max) columns(statistics) format(%7.3f)
+        restore
+
+        * The smg samples: s2 within the cells of each outcome's existing
+        * linear row, less rung-5 singletons (lncnt and lnpsh exist wherever
+        * s2 does; needing them too keeps every variant on the same cells)
+        foreach v in sgsample sgasample sgrsample {
+            capture drop `v'
+        }
+        _lsamp sgsample,  rent(`mainrent') need(`smy' s2 lncnt lnpsh)
+        _lsamp sgasample, rent(`mainrent') need(`amy' hm_both s2 lncnt lnpsh)
+        _lsamp sgrsample, rent(`mainrent') need(s2 lncnt lnpsh)
+        label var sgsample  "smg rows for hm_new, hm_one: smsample's cells in s2"
+        label var sgasample "smg rows for hm_both, hb_amb: amsample's cells in s2"
+        label var sgrsample "smgr rows (h_new, h_one, h_both): lsample's cells in s2"
+        * For section 4: cells where sgasample and bwsample part (0: smg3l0 is
+        * bw45). And cells in s2 without both logs (should be 0)
+        count if sgasample != bwsample
+        local sg_dbw = r(N)
+        count if s2 == 1 & (lncnt >= . | lnpsh >= .)
+        if r(N) > 0 noisily di as txt "Note: " r(N) " cells in s2 lack lncnt or lnpsh; the smg rows leave them out."
+
+        local hasppml 0
+        capture which ppmlhdfe
+        if !_rc local hasppml 1
+        if !`hasppml' noisily di as txt "PPML rows (smg<o>p1-p3, smgr) skipped: ppmlhdfe not found (ssc install ppmlhdfe)."
+        local gctl lncnt lnpsh
+        local lad5v    metro#agegrp#vint division#year#agegrp
+        local ladlab5v "unit x age x vintage + division x year x age"
+        local pp h(`H') sec(samemetro) rent(`mainrent')     // options shared by every PPML row
+        `sh' di as txt _n "The 2012 MIGPUMA redraw: rung 5, `rflab', in unit-vintages with 2+ placed"
+        `sh' di as txt "MIGPUMAs (s2); l0-l1 linear, p1-p3 PPML (smg), and every mover by PPML (smgr)"
+        local o 0
+        foreach y in hm_new hm_one hm_both hb_amb {
+            local ++o
+            local ss sgsample
+            if inlist("`y'", "hm_both", "hb_amb") local ss sgasample
+            count if `ss'
+            if r(N) == 0 {
+                noisily di as txt "smg`o' rows (`y') skipped: no cells in unit-vintages with 2+ placed MIGPUMAs."
+                continue
+            }
+            * l0, l1: linear, rung 5, without and with the controls
+            local sp "`y', s2: `ladlab5'"
+            `sh' _fp `y' `rents' if `ss', `ps' id(smg`o'l0) absorb(`lad5') w(atrisk) spec("`sp'")
+            if `fp_ok' & `dosum' `sh' _lcsum, h(`H') id(smg`o'l0) sec(samemetro) ///
+                rent(`mainrent') coefs(`rents') spec("`sp'")
+            local sp "`y' + lncnt + lnpsh, s2: `ladlab5'"
+            `sh' _fp `y' `rents' `gctl' if `ss', `ps' id(smg`o'l1) absorb(`lad5') w(atrisk) ///
+                spec("`sp'")
+            if `fp_ok' & `dosum' `sh' _lcsum, h(`H') id(smg`o'l1) sec(samemetro) ///
+                rent(`mainrent') coefs(`rents') spec("`sp'")
+            if !`hasppml' continue
+            * p1-p3: PPML on the same cells. gym_<id> keeps the outcome's own
+            * mean for section 4's footer
+            foreach v in p1 p2 p3 {
+                local xv  `rents'
+                local pfe `lad5'
+                local sp  "`y', PPML, s2: `ladlab5'"
+                if "`v'" == "p2" {
+                    local xv `rents' `gctl'
+                    local sp "`y' + lncnt + lnpsh, PPML, s2: `ladlab5'"
+                }
+                if "`v'" == "p3" {
+                    local pfe `lad5v'
+                    local sp  "`y', PPML, s2: `ladlab5v'"
+                }
+                `sh' _fpp `y' `xv' if `ss', `pp' id(smg`o'`v') absorb(`pfe') w(atrisk) ///
+                    spec("`sp'")
+                if `fp_ok' local gym_smg`o'`v' `fp_ym'
+                if `fp_ok' & `dosum' `sh' _lcsum, h(`H') id(smg`o'`v') sec(samemetro) ///
+                    rent(`mainrent') coefs(`rents') spec("`sp'") dep(`y') ym(1)
+            }
+        }
+        * Reference rows: every mover (h_new, h_one, h_both) by PPML on s2
+        * (lsample's cells), p1 and p3, no controls
+        if `hasppml' {
+            count if sgrsample
+            if r(N) == 0 {
+                noisily di as txt "smgr rows skipped: no cells in unit-vintages with 2+ placed MIGPUMAs."
+            }
+            else {
+                local o 0
+                foreach y in h_new h_one h_both {
+                    local ++o
+                    foreach v in p1 p3 {
+                        local pfe `lad5'
+                        local sp  "`y', PPML, s2: `ladlab5'"
+                        if "`v'" == "p3" {
+                            local pfe `lad5v'
+                            local sp  "`y', PPML, s2: `ladlab5v'"
+                        }
+                        `sh' _fpp `y' `rents' if sgrsample, `pp' id(smgr`o'`v') absorb(`pfe') ///
+                            w(atrisk) spec("`sp'")
+                        if `fp_ok' local gym_smgr`o'`v' `fp_ym'
+                        if `fp_ok' & `dosum' `sh' _lcsum, h(`H') id(smgr`o'`v') ///
+                            sec(samemetro) rent(`mainrent') coefs(`rents') spec("`sp'") ///
+                            dep(`y') ym(1)
+                    }
+                }
+            }
+        }
+        capture drop cnt
     }
     postclose `H'
 }   // end of section 3's quietly block
@@ -1829,7 +2207,7 @@ quietly {
     use "`outdir'/ncd_results`tag'.dta", clear
     gen double el     = b / ymean
     gen double mde_el = 2.8 * se / ymean
-    label var el     "b / mean of the outcome level (an elasticity; mov rows: b itself)"
+    label var el     "b / mean of the outcome level (an elasticity; PPML rows, ymean = 1: b itself)"
     label var mde_el "Minimum detectable elasticity: 2.8 x SE / mean (80% power, 5% two-sided)"
     label var xsd    "SD of the rent regressor left after the fixed effects and other regressors"
     label var ylo    "First outcome year in the sample"
@@ -2124,9 +2502,11 @@ quietly {
             replace grp = "rnt" if sec == "main" | (sec == "samemetro" & substr(id, 1, 3) != "smi")
             replace grp = "inc" if sec == "income" | (sec == "samemetro" & substr(id, 1, 3) == "smi")
             * Only hm_new, hm_one and hm_both have an every-mover counterpart,
-            * and only in the sm rows (not the bw rows' hm_both)
+            * and only in the sm rows (not the bw rows' hm_both, nor the smg
+            * rows, which have their own tables)
             replace grp = "" if sec == "samemetro" & substr(dep, 1, 3) != "hm_"
             replace grp = "" if sec == "samemetro" & substr(id, 1, 2) != "sm"
+            replace grp = "" if substr(id, 1, 3) == "smg"
             keep if grp != "" & substr(id, -1, 1) == "5"
             gen str10 base = subinstr(dep, "hm_", "h_", 1)
             gen str3 g = cond(sec == "samemetro", "sm", "all")
@@ -2266,6 +2646,100 @@ quietly {
         }
     }
 
+    * The 2012 MIGPUMA redraw: one table per outcome (smg<o>l0-smg<o>p3), then
+    * the reference rows (smgr), then smg3l0 against bw45
+    count if substr(id, 1, 3) == "smg"
+    if r(N) > 0 {
+        local sumc
+        count if substr(id, 1, 3) == "smg" & coef == "rent_sum"
+        if r(N) > 0 local sumc rent_sum
+        noi di as txt _n "SAME-METRO MOVERS AND THE 2012 MIGPUMA REDRAW: rung 5, `rflab', in"
+        noi di as txt "unit-vintages with two or more placed MIGPUMAs (s2), on each outcome's cells"
+        noi di as txt "above (hm_new, hm_one: sm15, sm25; hm_both, hb_amb: bw15, bw35). Controls, each"
+        noi di as txt "fixed within a unit and vintage: lncnt = log MIGPUMAs placed in the unit, lnpsh"
+        noi di as txt "= log share of the unit's residents who live in them. L0 linear (reghdfe); L1"
+        noi di as txt "+ the controls; P1 PPML (ppmlhdfe); P2 + the controls; P3 PPML with unit x age x"
+        noi di as txt "vintage effects. Linear columns: b (SE) [el], per 1,000 at risk. PPML columns:"
+        noi di as txt "the elasticity (SE), with N and the outcome mean on the cells PPML kept (it drops"
+        noi di as txt "groups whose outcome is 0 throughout)."
+        if "`gu_n'" != "" {
+            noi di as txt "Units with cells in both vintages: " as res `gu_n' as txt ". Placed MIGPUMAs (nmig_v)"
+            noi di as txt "changed in " as res `gu_chn' as txt " (" as res %4.1f `gu_schn' ///
+                as txt "% of their people at risk); the placed share (plshare_v) moved"
+            noi di as txt "by over 0.05 in " as res `gu_chp' as txt " (" as res %4.1f `gu_schp' ///
+                as txt "%); 2+ placed MIGPUMAs in one vintage only: " as res `gu_one2' as txt "."
+        }
+        local o 0
+        foreach y in hm_new hm_one hm_both hb_amb {
+            local ++o
+            local gids
+            local mo
+            local pids
+            foreach v in l0 l1 p1 p2 p3 {
+                local gids `gids' smg`o'`v'
+                local t `gym_smg`o'`v''
+                if "`t'" == "" local t .
+                local mo `mo' `t'
+                if substr("`v'", 1, 1) == "p" local pids `pids' smg`o'`v'
+            }
+            noi _rtab, ids(`gids') coefs(`rents' `sumc' lncnt lnpsh) heads(L0 L1 P1 P2 P3) ///
+                elast(`pids') means(`mo') ctl(lncnt lnpsh) ///
+                title("`y' and the 2012 MIGPUMA redraw (ids smg`o'l0-smg`o'p3)")
+        }
+
+        count if substr(id, 1, 4) == "smgr"
+        if r(N) > 0 {
+            local gids
+            local mo
+            foreach v in p1 p3 {
+                forvalues o = 1/3 {
+                    local gids `gids' smgr`o'`v'
+                    local t `gym_smgr`o'`v''
+                    if "`t'" == "" local t .
+                    local mo `mo' `t'
+                }
+            }
+            noi di as txt _n "Every mover on s2, for comparison: h_new, h_one and h_both on the main results'"
+            noi di as txt "cells in unit-vintages with 2+ placed MIGPUMAs, PPML, no controls. (1)-(3) P1"
+            noi di as txt "(rung-5 effects), (4)-(6) P3 (unit x age x vintage effects). Each b is an"
+            noi di as txt "elasticity: set it beside P1 and P3 of the same-metro outcome above. hm_both's"
+            noi di as txt "cells are the ambiguous movers' (2008 on with MARRINYR) and h_both's aren't:"
+            noi di as txt "check the outcome years."
+            noi _rtab, ids(`gids') coefs(`rents' `sumc') ///
+                heads(h_new h_one h_both h_new h_one h_both) elast(`gids') means(`mo') ///
+                title("Every mover, PPML on s2 (ids smgr1p1-smgr3p1, smgr1p3-smgr3p3)")
+        }
+
+        * smg3l0 against bw45: the same regression when s2 is mig2 on these cells
+        count if id == "bw45"
+        local n45 = r(N)
+        count if id == "smg3l0"
+        if `n45' > 0 & r(N) > 0 {
+            preserve
+                keep if inlist(id, "bw45", "smg3l0")
+                keep id coef b se N
+                replace id = cond(id == "bw45", "bw", "l0")
+                reshape wide b se N, i(coef) j(id) string
+                gen double db  = abs(bl0 - bbw)
+                gen double dse = abs(sel0 - sebw)
+                summarize db, meanonly
+                local dbmax = r(max)
+                summarize dse, meanonly
+                local dsemax = r(max)
+                summarize Nl0, meanonly
+                local nl0 = r(max)
+                summarize Nbw, meanonly
+                local nbw = r(max)
+            restore
+            noi di as txt _n "smg3l0 (L0 for hm_both) against bw45: N " as res %6.0fc `nl0' as txt " and " ///
+                as res %6.0fc `nbw' as txt "; largest difference in b " as res %8.1e `dbmax' ///
+                as txt ", in SE " as res %8.1e `dsemax' as txt "."
+            noi di as txt "Units with 2+ placed MIGPUMAs in one vintage only: " as res `gu_one2' ///
+                as txt "; cells where the two samples part: " as res `sg_dbw' as txt "."
+            noi di as txt "Both 0: the same cells and regression, so the differences are 0."
+        }
+    }
+
     *--------------------------------------------------------------------------
     * How to read the full tables
     *--------------------------------------------------------------------------
@@ -2352,9 +2826,24 @@ quietly {
     noi di as txt "    Column (5) against (2): hm_both without the units where it is 0 by"
     noi di as txt "    construction (one placed MIGPUMA or none in a vintage). Their cells can't"
     noi di as txt "    move with rent and they lower its mean, so compare el as well as b."
+    noi di as txt "  Same-metro movers and the 2012 MIGPUMA redraw: a mover counts as local only"
+    noi di as txt "    if their origin MIGPUMA is placed in the unit, and in hm_both only if the"
+    noi di as txt "    partners came from two different ones, so these outcomes scale with the"
+    noi di as txt "    placed share (lnpsh) and, through hm_both, the placed count (lncnt), both"
+    noi di as txt "    redrawn in 2012. PPML columns are elasticities: compare them with the"
+    noi di as txt "    linear columns' el, and with the reference rows for every mover."
+    noi di as txt "    P2 close to P3: the two controls do what the vintage effects do."
+    noi di as txt "    P2 close to P1: the 2012 redraw doesn't matter for this outcome."
+    noi di as txt "    lncnt should be positive for hm_both, and lnpsh positive for every hm_"
+    noi di as txt "    outcome (and hb_amb, whose movers need a placed origin too). A sign the"
+    noi di as txt "    other way means the controls pick up something else. hm_one and hb_amb"
+    noi di as txt "    don't need two MIGPUMAs (a finer split moves couples from h_amb into"
+    noi di as txt "    hm_both, leaving hb_amb as it was), so lncnt should be small there."
+    noi di as txt "    L1 against L0 is only a rough linear version: in levels, the controls"
+    noi di as txt "    shift intercepts rather than rescale."
     noi di as txt "  ncd_cells`tag'.dta holds every variable used here, so any row can be rerun"
     noi di as txt "    by hand with its reghdfe line (the main results are written out in section 3;"
-    noi di as txt "    for the others see _fp in the Programs section)."
+    noi di as txt "    for the others see _fp, and _fpp for PPML, in the Programs section)."
     noi di as txt _n "Finished " c(current_date) " " c(current_time)
     log close ncdsum
 }
