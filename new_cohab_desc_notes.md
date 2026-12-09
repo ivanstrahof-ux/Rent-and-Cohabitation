@@ -285,6 +285,31 @@ new_cohab.do" part of its header.
    (`nmig_lo` and `mig2` in `ncd_cells`); section 4 checks that no cell has
    `hm_both` > 0 where the unit has fewer than two that vintage.
 
+   **Both moved, with the new neighbor couples added to every mover and to
+   same-metro movers alike** (`nb15`-`nb55` and, with log income,
+   `nbi15`-`nbi55`; rung 5, the ambiguous movers' cells). `h_both` also
+   leaves out couples who both moved from the same MIGPUMA, so adding
+   `h_amb_nb` to `hm_both` alone (`hb_nb`) compares it with an every-mover
+   count without them. The nb rows add the same `h_amb_nb` to both:
+
+   | id | outcome |
+   |---|---|
+   | nb15 | `h_both` (every mover, on these cells) |
+   | nb25 | `hm_both` (as `bw15`) |
+   | nb35 | `h_both_nb` = `h_both` + `h_amb_nb` |
+   | nb45 | `hb_nb` = `hm_both` + `h_amb_nb` (as `bw25`) |
+   | nb55 | `ho_both` = `h_both` - `hm_both`: a partner from outside the unit |
+
+   b(`nb55`) = b(`nb15`) - b(`nb25`) = b(`nb35`) - b(`nb45`) exactly, so the
+   difference between the two adjusted columns doesn't depend on how
+   `h_amb_nb` nets out relocations; only their levels (and elasticities) do.
+   With `rentform = levels` each id saves `rent_sum`, as do `main<o>5`,
+   `inc<o>5`, `sm<o>5` and `smi<o>5` now, so every column of the same-metro
+   table has the sum. Section 4 writes that table, with `nb35` and `nb45`
+   (`nbi35`, `nbi45` in panel B) as columns 7-8, to
+   `ncd_samemetro_nb<tag>.tex` for LaTeX (booktabs, threeparttable) and
+   prints it in the summary log.
+
 9. **Robustness checks are in `new_cohab_desc_checks.do`**, run after
    `new_cohab_desc.do`: coverage of the rent measures, rent growth over each
    length in its `fdk`, timing of rent (rent in t, in t-1, both, and leads),

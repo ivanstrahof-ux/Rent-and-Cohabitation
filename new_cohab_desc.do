@@ -37,6 +37,10 @@
 *   hb_nb    hm_both + h_amb_nb: new couples who both moved from within the
 *            unit, from different MIGPUMAs or (estimated) the same one
 *   hb_amb   hm_both + h_amb: its upper bound, every same-MIGPUMA couple new
+*   h_both_nb  h_both + h_amb_nb: hb_nb's counterpart for every mover, the
+*            new neighbor couples added to h_both as hb_nb adds them to hm_both
+*   ho_both  h_both - hm_both: couples who both moved, from different places,
+*            with a partner from outside the unit (h_both_nb - hb_nb too)
 *
 * Specification. One observation is a unit (metro or state remainder) x year
 * x age group cell. Weighted by people at risk and clustered by unit unless
@@ -147,16 +151,23 @@
 *                  relocations and new neighbor couples) the same way; and
 *                  every couple who both moved from within the unit (bw:
 *                  hb_nb, hb_amb, and hm_both in units with two or more
-*                  placed MIGPUMAs), with the sum of the rent coefficients
+*                  placed MIGPUMAs), with the sum of the rent coefficients;
+*                  and h_both and hm_both with the new neighbor couples
+*                  added to both alike (nb: h_both_nb, hb_nb, and their
+*                  difference ho_both), without and with log income
 *      Each group's comment block in section 3 says what its id digits
 *      mean. main's regressions are saved with the helper _post, the others
-*      run with _fp.
+*      run with _fp. With rentform = levels, rung 5's rows (main, inc, sm,
+*      smi, bw, nb, nbi) also save the sum of the rent coefficients.
 *   4. Summary: a headline table of key rows from across the groups, then
-*      each group's full table. Also written to its own short log.
+*      each group's full table. Also written to its own short log, and the
+*      same-metro table with the nb columns as a LaTeX table (ncd_samemetro_nb).
 *
 * Writes to outdir: the log (new_cohab_desc), the summary log
-* (new_cohab_desc_summary: section 4 only), ncd_exposures, ncd_cells and
-* ncd_results (.dta and .csv). Names end in 0010, or 0010r with remainders.
+* (new_cohab_desc_summary: section 4 only), ncd_exposures, ncd_cells,
+* ncd_results (.dta and .csv) and ncd_samemetro_nb (.tex: the same-metro
+* table with the nb columns, for LaTeX). Names end in 0010, or 0010r with
+* remainders.
 * new_cohab_desc_checks.do reads ncd_cells and ncd_exposures, and the
 * settings this run used, which are stored in ncd_cells.
 *
@@ -784,6 +795,331 @@ program define _rtab
     }
 end
 
+* LaTeX output (section 4's ncd_samemetro_nb). LaTeX's dollar sign, backslash
+* and backquote are written with file write's _char(36), _char(92) and
+* _char(96): never typed in a string or held in a macro, where Stata would
+* read them as macro characters.
+*
+* _texm: write one math snippet, e.g. t-1 between two dollar signs; "times"
+* writes the multiplication sign
+*     _texm handle t-1
+capture program drop _texm
+program define _texm
+    args fh m
+    if "`m'" == "times" file write `fh' _char(36) _char(92) "times" _char(36)
+    else file write `fh' _char(36) "`m'" _char(36)
+end
+
+* _texlab: write a coefficient's row label, indented (backslash quad), for
+* the regressors _rtab labels: rent_t, rent_t1, rent_t2, rent_d1, rent_d2,
+* rent_sum (short, "Sum, t to t-2", to keep the label column narrow), linc,
+* bartik_t, bartik_t1 (others by name)
+*     _texlab handle rent_t1
+capture program drop _texlab
+program define _texlab
+    args fh c
+    file write `fh' _char(92) "quad "
+    if inlist("`c'", "rent_t", "rent_t1", "rent_t2") {
+        local m "t"
+        if "`c'" == "rent_t1" local m "t-1"
+        if "`c'" == "rent_t2" local m "t-2"
+        file write `fh' "Log rent, "
+        _texm `fh' `m'
+    }
+    else if inlist("`c'", "rent_d1", "rent_d2") {
+        local m0 "t-1"
+        local m1 "t"
+        if "`c'" == "rent_d2" {
+            local m0 "t-2"
+            local m1 "t-1"
+        }
+        file write `fh' "Change in log rent, "
+        _texm `fh' `m0'
+        file write `fh' " to "
+        _texm `fh' `m1'
+    }
+    else if "`c'" == "rent_sum" {
+        file write `fh' "Sum, "
+        _texm `fh' t
+        file write `fh' " to "
+        _texm `fh' t-2
+    }
+    else if "`c'" == "linc" {
+        file write `fh' "Log income, "
+        _texm `fh' t
+    }
+    else if inlist("`c'", "bartik_t", "bartik_t1") {
+        local m "t"
+        if "`c'" == "bartik_t1" local m "t-1"
+        file write `fh' "Bartik shock, "
+        _texm `fh' `m'
+    }
+    else file write `fh' "`c'"
+end
+
+* _texrow: after _texlab, write one coefficient's cells from the results file
+* in memory, one column per id: b with stars (* p < .10, ** p < .05, *** p <
+* .01) on the label's line, (SE) on the next, two decimals. A column without
+* this coefficient is left empty.
+*     _texrow, fh(handle) coef(rent_t) ids(main15 sm15 ...)
+capture program drop _texrow
+program define _texrow
+    syntax, FH(name) COEF(string) IDs(string)
+    foreach line in b se {
+        if "`line'" == "se" file write `fh' _char(92) "quad "
+        foreach id of local ids {
+            file write `fh' " & "
+            quietly count if id == "`id'" & coef == "`coef'"
+            if r(N) == 0 continue
+            foreach v in b se p {
+                quietly summarize `v' if id == "`id'" & coef == "`coef'", meanonly
+                local `v'v = r(mean)
+            }
+            if "`line'" == "b" {
+                if `bv' >= . continue
+                local s = strtrim(string(`bv', "%12.2f"))
+                if substr("`s'", 1, 1) == "-" {
+                    local s = substr("`s'", 2, .)
+                    if real("`s'") != 0 file write `fh' _char(36) "-" _char(36)
+                }
+                file write `fh' "`s'"
+                local st
+                if `pv' < .10 local st "*"
+                if `pv' < .05 local st "**"
+                if `pv' < .01 local st "***"
+                if "`st'" != "" file write `fh' _char(92) "rlap{" _char(36) "^{`st'}" _char(36) "}"
+            }
+            else if `sev' < . {
+                local s = strtrim(string(`sev', "%12.2f"))
+                file write `fh' "(`s')"
+            }
+        }
+        file write `fh' " " _char(92) _char(92) _n
+    }
+end
+
+* _texnb: write section 4's LaTeX table (booktabs, threeparttable) from the
+* results file in memory: the same-metro table with two more columns. All
+* rung 5, two columns (every mover, same-metro movers) each for all new
+* cohabitations, one partner moved in, both moved, and both moved with the
+* new neighbor couples added to both alike:
+*   panel A  main15 sm15 main25 sm25 main35 sm35 nb35 nb45: rents(), then
+*            their sum (rent_sum) where the nb rows saved it
+*   panel B  inc15 smi15 inc25 smi25 inc35 smi35 nbi35 nbi45, if nbi35 was
+*            run: the same, then ctl()
+* Then panel A's outcome means and cells, and notes, which give the units
+* and outcome years (inclab: the income measure; rentlab: the rent measure,
+* both as text). Laid out to fit 6.5 inches at 11pt and 12pt: small type,
+* 1.4em between columns (room for the stars, which take no width), "Same
+* metro" on two lines.
+*     _texnb using "file.tex", rents(rent_t rent_t1 rent_t2) [ctl(linc) ///
+*         inclab("median wage income of 18-44 year olds with wages") ///
+*         rentlab("the log ACS rent index of all renters")]
+capture program drop _texnb
+program define _texnb
+    syntax using/, RENTS(string) [CTL(string) INCLAB(string) RENTLAB(string)]
+    local aids main15 sm15 main25 sm25 main35 sm35 nb35 nb45
+    local bids inc15 smi15 inc25 smi25 inc35 smi35 nbi35 nbi45
+    if "`rentlab'" == "" local rentlab "the log ACS rent index of all renters"
+    local acoefs `rents'
+    quietly count if id == "nb35" & coef == "rent_sum"
+    local hassum = r(N) > 0
+    if `hassum' local acoefs `acoefs' rent_sum
+    quietly count if id == "nbi35"
+    local dob = r(N) > 0 & "`ctl'" != ""
+    local hasbk : list posof "bartik_t" in ctl
+    local lev : list posof "rent_t2" in rents
+    local dif : list posof "rent_d1" in rents
+    * For the notes: cells, units and years of columns 1-6 (main15) and 7-8
+    * (nb35)
+    foreach k in main15 nb35 {
+        foreach v in N G ylo yhi {
+            quietly summarize `v' if id == "`k'" & key == 1, meanonly
+            local `v'_`k' = r(mean)
+        }
+    }
+    local cn1 = strtrim(string(`N_main15', "%12.0fc"))
+    local un1 = strtrim(string(`G_main15', "%12.0fc"))
+    local cn7 = strtrim(string(`N_nb35', "%12.0fc"))
+    local il = subinstr("`inclab'", "-", "--", 1)
+
+    tempname fh
+    file open `fh' using `"`using'"', write text replace
+    file write `fh' "% Written by new_cohab_desc.do, `c(current_date)' `c(current_time)'." _n
+    file write `fh' "% Needs in the preamble: " _char(92) "usepackage{booktabs} and " ///
+        _char(92) "usepackage{threeparttable}." _n
+    file write `fh' _char(92) "begin{table}[htbp]" _n _char(92) "centering" _n ///
+        _char(92) "small" _n _char(92) "begin{threeparttable}" _n
+    file write `fh' _char(92) "caption{Rent and new cohabitation: all movers and same-metro movers}" _n
+    file write `fh' _char(92) "label{tab:samemetro_nb}" _n
+    file write `fh' _char(92) "begin{tabular}{l*{8}{c@{" _char(92) "hspace{1.4em}}}}" _n
+    file write `fh' _char(92) "toprule" _n
+
+    * Column heads: four groups of two columns, the last one's name on two
+    * lines; "Same metro" on two lines
+    foreach g in "All new" "One moved in" "Both moved" "Both moved, with" {
+        file write `fh' " & " _char(92) "multicolumn{2}{c}{`g'}"
+    }
+    file write `fh' " " _char(92) _char(92) _n
+    file write `fh' " & & & & & & & " _char(92) "multicolumn{2}{c}{new neighbors} " ///
+        _char(92) _char(92) _n
+    foreach c in 2-3 4-5 6-7 8-9 {
+        file write `fh' _char(92) "cmidrule(lr){`c'} "
+    }
+    file write `fh' _n
+    forvalues j = 1/4 {
+        file write `fh' " & All & Same"
+    }
+    file write `fh' " " _char(92) _char(92) _n
+    forvalues j = 1/4 {
+        file write `fh' " & & metro"
+    }
+    file write `fh' " " _char(92) _char(92) _n
+    forvalues j = 1/8 {
+        file write `fh' " & (`j')"
+    }
+    file write `fh' " " _char(92) _char(92) _n _char(92) "midrule" _n
+
+    * Panel A, rent only; panel B, + ctl
+    local bt "B. Holding income fixed"
+    if `hasbk' local bt "B. Holding income and the Bartik shock fixed"
+    foreach pn in a b {
+        if "`pn'" == "b" & !`dob' continue
+        if "`pn'" == "a" {
+            local ids `aids'
+            local cs `acoefs'
+            local pt "A. Rent only"
+        }
+        else {
+            local ids `bids'
+            local cs `acoefs' `ctl'
+            local pt "`bt'"
+            file write `fh' _char(92) "addlinespace" _n
+        }
+        file write `fh' _char(92) "multicolumn{9}{l}{" _char(92) "textit{`pt'}} " ///
+            _char(92) _char(92) _n
+        foreach c of local cs {
+            _texlab `fh' `c'
+            _texrow, fh(`fh') coef(`c') ids(`ids')
+        }
+    }
+
+    * Panel A's outcome means and cells (units and years are in the notes)
+    file write `fh' _char(92) "midrule" _n
+    foreach r in ymean N {
+        if "`r'" == "ymean" file write `fh' "Mean of outcome"
+        if "`r'" == "N"     file write `fh' "Cells"
+        foreach id of local aids {
+            file write `fh' " & "
+            quietly count if id == "`id'" & key == 1
+            if r(N) == 0 continue
+            quietly summarize `r' if id == "`id'" & key == 1, meanonly
+            local fmt "%12.0fc"
+            if "`r'" == "ymean" local fmt "%12.2f"
+            local s = strtrim(string(r(mean), "`fmt'"))
+            file write `fh' "`s'"
+        }
+        file write `fh' " " _char(92) _char(92) _n
+    }
+    file write `fh' _char(92) "bottomrule" _n _char(92) "end{tabular}" _n
+    file write `fh' _char(92) "begin{tablenotes}[flushleft]" _n _char(92) "footnotesize" _n
+
+    * Notes
+    file write `fh' _char(92) "item " _char(92) "textit{Notes:} Columns 1--6 use the `cn1' unit "
+    _texm `fh' times
+    file write `fh' " year "
+    _texm `fh' times
+    file write `fh' " age-group cells" _n "with rent in years "
+    _texm `fh' t
+    file write `fh' ", "
+    _texm `fh' t-1
+    file write `fh' " and "
+    _texm `fh' t-2
+    file write `fh' " (`un1' metros and state remainders, outcome years `ylo_main15'--`yhi_main15');" _n
+    file write `fh' "columns 7--8 use the `cn7' of them from `ylo_nb35' on, the years in which the ACS asks" _n
+    file write `fh' "whether a person married in the past 12 months. Rent is `rentlab'"
+    if `lev' {
+        file write `fh' "; rent in years "
+        _texm `fh' t
+        file write `fh' ", "
+        _texm `fh' t-1
+        file write `fh' " and "
+        _texm `fh' t-2
+        file write `fh' " enters one regression," _n
+        file write `fh' "so each coefficient holds the other two years' rent fixed."
+        if `hassum' {
+            file write `fh' " The sum is the sum of the three rent coefficients:" _n
+            file write `fh' "the slope on rent 1 log point higher in all three years."
+        }
+    }
+    else if `dif' {
+        file write `fh' "; the changes in log rent from "
+        _texm `fh' t-1
+        file write `fh' " to "
+        _texm `fh' t
+        file write `fh' " and from "
+        _texm `fh' t-2
+        file write `fh' " to "
+        _texm `fh' t-1
+        file write `fh' _n "enter one regression, each holding the other fixed."
+    }
+    else {
+        local m "t"
+        if "`rents'" == "rent_t1" local m "t-1"
+        file write `fh' " in year "
+        _texm `fh' `m'
+        file write `fh' ", the only rent regressor," _n
+        file write `fh' "so its coefficient also carries rent in the other two years, as far as they move with it."
+    }
+    file write `fh' _n "Standard errors, clustered by unit, are in parentheses." ///
+        " The outcome is new cohabitations per 1,000 people at risk." _n
+    file write `fh' _char(96) _char(96) "All'' counts every new couple; " _char(96) _char(96) ///
+        "same metro'' counts only those whose movers all moved within the unit" _n
+    file write `fh' "(the same metro, or for a state remainder the same remainder)." ///
+        " Movers whose origin cannot be placed in a unit count as from outside it." _n
+    file write `fh' "Columns 5--6 count couples who both moved only if the partners came from different" ///
+        " places (states or migration PUMAs, MIGPUMAs)." _n
+    file write `fh' "Columns 7--8 add to columns 5--6's outcomes the estimated new couples who were neighbors:" _n
+    file write `fh' "unmarried couples who both moved from the same MIGPUMA in the unit, less the relocations" ///
+        " of existing cohabiting couples" _n
+    file write `fh' "implied by the rate at which married couples (spouse present, not married in the past" ///
+        " 12 months) relocate the same way," _n
+    file write `fh' "as if cohabiting couples relocated as often as married ones. Both columns add the same" ///
+        " estimate," _n
+    file write `fh' "so the difference between them, couples with a partner from outside the unit, doesn't" ///
+        " depend on it." _n
+    if `dob' {
+        file write `fh' "Panel B adds the log `il' in year "
+        _texm `fh' t
+        if `hasbk' {
+            file write `fh' " and the Bartik shock in years "
+            _texm `fh' t
+            file write `fh' " and "
+            _texm `fh' t-1
+        }
+        file write `fh' "." _n
+    }
+    file write `fh' "All columns have unit "
+    _texm `fh' times
+    file write `fh' " age and division "
+    _texm `fh' times
+    file write `fh' " year "
+    _texm `fh' times
+    file write `fh' " age effects and are weighted by people at risk." _n
+    file write `fh' _char(92) "item "
+    foreach st in "*" "**" "***" {
+        local pv ".10"
+        if "`st'" == "**"  local pv ".05"
+        if "`st'" == "***" local pv ".01"
+        file write `fh' _char(36) "^{`st'}" _char(36) " " _char(36) "p<0`pv'" _char(36)
+        if "`st'" != "***" file write `fh' ", "
+    }
+    file write `fh' "." _n
+    file write `fh' _char(92) "end{tablenotes}" _n _char(92) "end{threeparttable}" _n ///
+        _char(92) "end{table}" _n
+    file close `fh'
+end
+
 *==============================================================================
 * 0-2a. Input files: new_cohab_desc_build.do
 *    The crosswalk, units, divisions, prices and ZORI (section 0), the person
@@ -1102,6 +1438,18 @@ quietly {
     gen double hb_amb = hm_both + h_amb
     label var hb_nb  "Per 1,000 at risk: hm_both + h_amb_nb (new couples, both moved within the unit)"
     label var hb_amb "Per 1,000 at risk: hm_both + h_amb (upper bound: every same-MIGPUMA couple new)"
+    * The same for every mover (the nb rows): h_both also leaves out couples
+    * who both moved from the same MIGPUMA, so the new neighbor couples go
+    * into it as they go into hm_both. Both get the same h_amb_nb, so their
+    * difference doesn't depend on it:
+    *   h_both_nb  h_both + h_amb_nb
+    *   ho_both    h_both - hm_both = h_both_nb - hb_nb: couples who both
+    *              moved, from different places, with a partner from outside
+    *              the unit (or from a MIGPUMA not placed in it)
+    gen double h_both_nb = h_both + h_amb_nb
+    gen double ho_both   = h_both - hm_both
+    label var h_both_nb "Per 1,000 at risk: h_both + h_amb_nb (every mover, + new neighbor couples)"
+    label var ho_both   "Per 1,000 at risk: h_both - hm_both (both moved, a partner from outside)"
     label var n_marold  "Weighted married people, spouse present, who didn't marry in the past year"
     label var n_coh_old "Weighted cohabitants not in a new couple (existing cohabitors)"
     merge m:1 metro using "`outdir'/nc_metro_division`tag'.dta", keepusing(division) ///
@@ -1325,7 +1673,8 @@ quietly {
     *   weights  people at risk;  SEs clustered by unit
     * Row id main<o><r>, e.g. main15 = h_new, rung 5. Each id saves three rows,
     * one per rent coefficient (coef rent_t, rent_t1, rent_t2; rent_t is the key
-    * row).
+    * row). With rentform = levels, rung 5 (main<o>5) saves a fourth, their
+    * sum (coef rent_sum; dosum, below).
     * b is per 1,000 at risk per log point of rent, so b/10 is roughly the
     * difference in move-ins that goes with 10% higher rent in that year, the
     * other two years' rent held fixed. Not an effect of rent.
@@ -1348,6 +1697,13 @@ quietly {
     foreach s of local rsfx {
         local rents `rents' rent_`s'
     }
+    * dosum: with rentform = levels, rung 5's rows (main<o>5 here; inc<o>5,
+    * sm, smi, bw, nb and nbi below) each save one more row, coef rent_sum:
+    * the sum of the three rent coefficients (lincom, _lcsum), the slope on
+    * rent 1 log point higher in t, t-1 and t-2 alike. Not with diff (the
+    * three implied levels coefficients sum to 0 by construction) or t and t1
+    * (one coefficient)
+    local dosum = "`rentform'" == "levels"
     local lab_h_new  "All new cohabitations"
     local lab_h_one  "One partner moved in"
     local lab_h_both "Both moved, from different places"
@@ -1360,6 +1716,8 @@ quietly {
             `sh' reghdfe `y' `rents' if lsample [aw = atrisk], absorb(`lad`rg'') vce(cluster metro)
             `sh' _post, `pm' id(main`o'`rg') spec("`y': `ladlab`rg''")
             estimates store main`o'`rg'
+            if `rg' == 5 & `dosum' `sh' _lcsum, h(`H') id(main`o'5) sec(main) ///
+                rent(`mainrent') coefs(`rents') spec("`y': `ladlab5'")
         }
         `sh' di as txt _n "`y'. Columns: rungs 1-5 (main`o'1-main`o'5)"
         `sh' estimates table main`o'1 main`o'2 main`o'3 main`o'4 main`o'5, keep(`rents') ///
@@ -1443,7 +1801,9 @@ quietly {
     *          rent_t, rent_t1, rent_t2 (rent_t is the key row) and linc
     *          (other rentform values: main's rent regressors and linc;
     *          income stays the log level in year t); with ctlset = inc
-    *          bartik, two more: bartik_t and bartik_t1
+    *          bartik, two more: bartik_t and bartik_t1. With rentform =
+    *          levels, rung 5 (inc<o>5) also saves the sum of the rent
+    *          coefficients (coef rent_sum; dosum)
     *   sample   isample (_lsamp): the main results' cells that also have
     *            income and, when it is built, the Bartik shock in t and t-1
     *            (ineed, whatever ctlset is), the same cells in every rung. If
@@ -1479,6 +1839,8 @@ quietly {
                 `sh' _fp `y' `irents' if isample, h(`H') id(inc`o'`rg') sec(income) ///
                     absorb(`lad`rg'') w(atrisk) rent(`mainrent') xsd ///
                     spec("`y' + `ctlsp': `ladlab`rg''")
+                if `rg' == 5 & `fp_ok' & `dosum' `sh' _lcsum, h(`H') id(inc`o'5) ///
+                    sec(income) rent(`mainrent') coefs(`rents') spec("`y' + `ctlsp': `ladlab5'")
             }
         }
     }
@@ -1612,7 +1974,8 @@ quietly {
     * Three rows per id, one per rent coefficient (rent_t is the key row), and
     * a fourth for linc in smi (with ctlset = inc bartik, two more: bartik_t
     * and bartik_t1; other rentform values: main's rent regressors in place of
-    * the three). Samples: the main results' cells (lsample) and
+    * the three); with rentform = levels, one more for their sum (rent_sum,
+    * as in main<o>5 and inc<o>5). Samples: the main results' cells (lsample) and
     * the income rows' cells (isample), less any without the same-metro
     * outcomes (_lsamp), so each row compares with main<o>5 or the matching
     * income row on the same cells. Weights people at risk; SEs clustered by
@@ -1676,6 +2039,29 @@ quietly {
     * levels coefficients sum to 0 by construction) or t and t1 (one
     * coefficient). Without MARRINYR, bw25 is skipped and amsample is h_amb's
     * cells (2007 on).
+    *
+    * Both moved, with the new neighbor couples added to every mover and to
+    * same-metro movers alike (nb rows). h_both leaves out couples who both
+    * moved from the same MIGPUMA, as hm_both does, so adding h_amb_nb only to
+    * hm_both (hb_nb) would compare it with an every-mover count without
+    * them. Adding the same h_amb_nb to both keeps their difference, couples
+    * with a partner from outside the unit, as it was, whatever h_amb_nb's
+    * relocation adjustment: only the levels (and so el) of the two depend on
+    * it. Rung 5 with rentform's rent regressors, weights people at risk, on
+    * amsample (2008 on, so that h_amb_nb exists in every cell):
+    *   nb15  h_both     every mover: main35's outcome on these cells
+    *   nb25  hm_both    same-metro movers: as bw15
+    *   nb35  h_both_nb  h_both + h_amb_nb: every mover + new neighbor couples
+    *   nb45  hb_nb      hm_both + h_amb_nb: same-metro movers + new neighbor
+    *                    couples, as bw25
+    *   nb55  ho_both    h_both - hm_both: couples with a partner from outside
+    *                    the unit. b(nb55) = b(nb15) - b(nb25) = b(nb35) -
+    *                    b(nb45) exactly (same cells, weights and regressors)
+    *   nbi15-nbi55      the same + log income in year t (and the Bartik shock
+    *                    with ctlset = inc bartik), on amsamplei
+    * With rentform = levels each id also saves rent_sum. nb35 and nb45 (nbi35
+    * and nbi45) are the two columns section 4 adds to the same-metro table in
+    * the LaTeX file ncd_samemetro_nb. Skipped without MARRINYR.
     *------------------------------------------------------------------------------
     local dosm 0
     capture confirm variable hm_new
@@ -1700,6 +2086,8 @@ quietly {
             local ++o
             `sh' _fp `y' `rents' if smsample, `ps' id(sm`o'5) absorb(`lad5') ///
                 w(atrisk) spec("`y': `ladlab5'")
+            if `fp_ok' & `dosum' `sh' _lcsum, h(`H') id(sm`o'5) sec(samemetro) ///
+                rent(`mainrent') coefs(`rents') spec("`y': `ladlab5'")
         }
         if `doinc' {
             _lsamp smsamplei, rent(`mainrent') need(`smy' `ineed')
@@ -1708,6 +2096,8 @@ quietly {
                 local ++o
                 `sh' _fp `y' `rents' `ictl' if smsamplei, `ps' id(smi`o'5) ///
                     absorb(`lad5') w(atrisk) spec("`y' + `ctlsp': `ladlab5'")
+                if `fp_ok' & `dosum' `sh' _lcsum, h(`H') id(smi`o'5) sec(samemetro) ///
+                    rent(`mainrent') coefs(`rents') spec("`y' + `ctlsp': `ladlab5'")
             }
         }
         else noisily di as txt "Same-metro rows with log income (smi) skipped: no income data."
@@ -1752,8 +2142,7 @@ quietly {
         * Both moved from within the unit, every origin (bw15-bw45; see the
         * comment block above). Rung 5, weights people at risk; with rentform =
         * levels each id also saves the sum of its three rent coefficients
-        * (_lcsum, coef rent_sum)
-        local dosum = "`rentform'" == "levels"
+        * (_lcsum, coef rent_sum; dosum, set with the rent regressors)
         local o 0
         foreach y in hm_both hb_nb hb_amb {
             local ++o
@@ -1804,6 +2193,35 @@ quietly {
         }
         count if n_migpl < 2 & n_both_sm > 0 & n_both_sm < .
         local bw_bad = r(N)
+
+        * Both moved, with the new neighbor couples added to every mover and
+        * to same-metro movers alike (nb15-nb55, nbi15-nbi55; see the comment
+        * block above). Rung 5 on amsample (amsamplei with log income),
+        * weights people at risk; with rentform = levels each id also saves
+        * the sum of its rent coefficients
+        if `domar' {
+            local nby h_both hm_both h_both_nb hb_nb ho_both
+            local o 0
+            foreach y of local nby {
+                local ++o
+                `sh' _fp `y' `rents' if amsample, `ps' id(nb`o'5) absorb(`lad5') ///
+                    w(atrisk) spec("`y': `ladlab5'")
+                if `fp_ok' & `dosum' `sh' _lcsum, h(`H') id(nb`o'5) sec(samemetro) ///
+                    rent(`mainrent') coefs(`rents') spec("`y': `ladlab5'")
+            }
+            if `doinc' {
+                local o 0
+                foreach y of local nby {
+                    local ++o
+                    `sh' _fp `y' `rents' `ictl' if amsamplei, `ps' id(nbi`o'5) ///
+                        absorb(`lad5') w(atrisk) spec("`y' + `ctlsp': `ladlab5'")
+                    if `fp_ok' & `dosum' `sh' _lcsum, h(`H') id(nbi`o'5) ///
+                        sec(samemetro) rent(`mainrent') coefs(`rents') ///
+                        spec("`y' + `ctlsp': `ladlab5'")
+                }
+            }
+        }
+        else noisily di as txt "nb rows skipped: h_amb_nb needs MARRINYR."
     }
     postclose `H'
 }   // end of section 3's quietly block
@@ -2207,7 +2625,7 @@ quietly {
         noi di as txt "units where hm_both can be nonzero in every year."
         if "`sumc'" != "" {
             noi di as txt "Sum: rent t + t-1 + t-2 is lincom of the three rent coefficients, the slope on"
-            noi di as txt "rent 1 log point higher in all three years (not run for sm35)."
+            noi di as txt "rent 1 log point higher in all three years."
         }
         noi _rtab, ids(sm35 bw15 bw25 bw35 bw45) coefs(`rents' `sumc') ///
             heads(hm_both hm_both hb_nb hb_amb hm_both) ///
@@ -2264,6 +2682,46 @@ quietly {
                     noobs abbreviate(8)
             restore
         }
+    }
+
+    * Both moved, with the new neighbor couples added to every mover and to
+    * same-metro movers alike: rung 5, without and with log income
+    count if substr(id, 1, 2) == "nb"
+    if r(N) > 0 {
+        local sumc
+        count if substr(id, 1, 2) == "nb" & coef == "rent_sum"
+        if r(N) > 0 local sumc rent_sum
+        noi di as txt _n "BOTH MOVED, WITH THE NEW NEIGHBOR COUPLES ADDED TO EVERY MOVER AND TO SAME-METRO"
+        noi di as txt "MOVERS ALIKE: rung 5, `rflab', on the ambiguous movers' cells (as"
+        noi di as txt "sm45-sm75); per 1,000 at risk. (1) h_both, every mover; (2) hm_both, same-metro"
+        noi di as txt "movers (as bw15); (3) h_both_nb = h_both + h_amb_nb; (4) hb_nb = hm_both +"
+        noi di as txt "h_amb_nb (as bw25); (5) ho_both = h_both - hm_both, couples with a partner from"
+        noi di as txt "outside the unit. b(5) = b(1) - b(2) = b(3) - b(4) exactly: adding the same"
+        noi di as txt "h_amb_nb to both changes their levels (and el), not the difference."
+        noi _rtab, ids(nb15 nb25 nb35 nb45 nb55) coefs(`rents' `sumc') ///
+            heads(h_both hm_both h_both_nb hb_nb ho_both) ///
+            title("Both moved, + new neighbor couples (per 1,000 at risk; ids nb15-nb55)")
+        noi _rtab, ids(nbi15 nbi25 nbi35 nbi45 nbi55) coefs(`rents' `sumc' `ictl') ///
+            heads(h_both hm_both h_both_nb hb_nb ho_both) ///
+            title("Both moved, + new neighbor couples, + `ctlsp' (ids nbi15-nbi55)")
+    }
+
+    * The same-metro table with the nb columns, as a LaTeX table:
+    * ncd_samemetro_nb<tag>.tex (_texnb). Columns (1)-(6) as in the same-metro
+    * tables (main<o>5 and sm<o>5; inc<o>5 and smi<o>5 in panel B), (7)-(8)
+    * nb35 and nb45 (nbi35 and nbi45). Also shown here, to copy from the log
+    count if id == "nb35"
+    if r(N) > 0 {
+        local rentlab "the log ACS rent index of all renters"
+        if "`mainrent'" == "idx2" local rentlab "the log ACS index of rents on newly signed leases"
+        if `okz' local rentlab "the log Zillow Observed Rent Index"
+        local texf "`outdir'/ncd_samemetro_nb`tag'.tex"
+        _texnb using "`texf'", rents(`rents') ctl(`ictl') inclab(`inclab') rentlab(`rentlab')
+        noi di as txt _n "LATEX TABLE: the same-metro table with two more columns, both moved with the"
+        noi di as txt "new neighbor couples added to every mover and to same-metro movers alike (nb35,"
+        noi di as txt "nb45; nbi35, nbi45 with `ctlsp'). Needs booktabs and threeparttable. Written to"
+        noi di as txt "`texf':" _n
+        noi type "`texf'", asis
     }
 
     *--------------------------------------------------------------------------
@@ -2352,6 +2810,14 @@ quietly {
     noi di as txt "    Column (5) against (2): hm_both without the units where it is 0 by"
     noi di as txt "    construction (one placed MIGPUMA or none in a vintage). Their cells can't"
     noi di as txt "    move with rent and they lower its mean, so compare el as well as b."
+    noi di as txt "  Both moved, + new neighbor couples: h_both, like hm_both, leaves out couples"
+    noi di as txt "    from the same MIGPUMA, so adding h_amb_nb to hm_both alone (hb_nb) compares"
+    noi di as txt "    it with an every-mover count without them. h_both_nb adds the same h_amb_nb"
+    noi di as txt "    to h_both, so (3) against (4) compares like with like, and their b differ"
+    noi di as txt "    by ho_both's (5), whatever h_amb_nb's relocation adjustment. Compare el:"
+    noi di as txt "    (4) below (3) puts the association in couples with a partner from outside."
+    noi di as txt "    h_amb_nb assumes cohabitors relocate like married couples, so the levels of"
+    noi di as txt "    (3) and (4), and their el, carry that assumption; the difference doesn't."
     noi di as txt "  ncd_cells`tag'.dta holds every variable used here, so any row can be rerun"
     noi di as txt "    by hand with its reghdfe line (the main results are written out in section 3;"
     noi di as txt "    for the others see _fp in the Programs section)."
