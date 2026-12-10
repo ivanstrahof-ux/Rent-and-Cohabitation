@@ -921,6 +921,26 @@ if `hasp' local hvars lnp_l0 lnp_l1 lnp_l2
 merge m:1 metro year using "`outdir'/ncd_exposures`tag'.dta", ///
     keepusing(`mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1 `pvars' `hvars') ///
     keep(master match) nogen
+* Check that the merge brought in the premium and price variables. If any is
+* missing, skip their rows (D2, D3, P; D1h, P1h) rather than stop
+foreach f in prem p {
+    if "`f'" == "prem" local fl idxstay_l0 idxstay_l1 idxstay_l2 idx2c_l0 idx2c_l1 idx2c_l2
+    else local fl lnp_l0 lnp_l1 lnp_l2
+    if `has`f'' {
+        foreach v of local fl {
+            capture confirm variable `v', exact
+            if _rc {
+                di as txt "`v' did not come in from ncd_exposures`tag'.dta: its rows are skipped."
+                local has`f' 0
+            }
+        }
+        if !`has`f'' {
+            foreach v of local fl {
+                capture drop `v'
+            }
+        }
+    }
+}
 * Rent as in new_cohab_desc.do's main results: log rent in c, c-1 and c-2. Its
 * rows' slopes are on rent_t, with rent_t1 and rent_t2 held fixed. rent_f1:
 * rent in c+1, held fixed too in T7-T8
