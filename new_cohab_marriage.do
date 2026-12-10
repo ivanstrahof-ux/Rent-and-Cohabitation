@@ -152,7 +152,7 @@ local lastout    2019                // last outcome year. 2020 is out (experime
                                      //   and 2021 too, since many weddings moved in 2020-21
 local pages      18 44               // ages in the person pass
 local agecuts    18 25 35 45         // age groups 18-24, 25-34, 35-44
-local mainrent   ""                  // rent measure, from ncd_exposures: "" = the one
+local mainrent   "lnR_all"           // rent measure, from ncd_exposures: "" = the one
                                      //   new_cohab_desc.do used (read from ncd_cells); or idx2
                                      //   or lnR_all
 local vintfe     0                   // 0 = unit x age and division x year x age effects, as in
@@ -921,6 +921,26 @@ if `hasp' local hvars lnp_l0 lnp_l1 lnp_l2
 merge m:1 metro year using "`outdir'/ncd_exposures`tag'.dta", ///
     keepusing(`mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1 `pvars' `hvars') ///
     keep(master match) nogen
+* Check that the merge brought in the premium and price variables. If any is
+* missing, skip their rows (D2, D3, P; D1h, P1h) rather than stop
+foreach f in prem p {
+    if "`f'" == "prem" local fl idxstay_l0 idxstay_l1 idxstay_l2 idx2c_l0 idx2c_l1 idx2c_l2
+    else local fl lnp_l0 lnp_l1 lnp_l2
+    if `has`f'' {
+        foreach v of local fl {
+            capture confirm variable `v', exact
+            if _rc {
+                di as txt "`v' did not come in from ncd_exposures`tag'.dta: its rows are skipped."
+                local has`f' 0
+            }
+        }
+        if !`has`f'' {
+            foreach v of local fl {
+                capture drop `v'
+            }
+        }
+    }
+}
 * Rent as in new_cohab_desc.do's main results: log rent in c, c-1 and c-2. Its
 * rows' slopes are on rent_t, with rent_t1 and rent_t2 held fixed. rent_f1:
 * rent in c+1, held fixed too in T7-T8
@@ -928,7 +948,8 @@ gen double rent_t  = `mainrent'_l0
 gen double rent_t1 = `mainrent'_l1
 gen double rent_t2 = `mainrent'_l2
 gen double rent_f1 = `mainrent'_f1
-drop `mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1
+* The merged copies are dropped after the premium block below, which reads
+* idxstay_ and idx2c_ again when mainrent is one of them
 label var rent_t  "Log rent (`mainrent'), year c"
 label var rent_t1 "Log rent (`mainrent'), year c-1"
 label var rent_t2 "Log rent (`mainrent'), year c-2"
@@ -946,7 +967,6 @@ if `hasprem' {
     gen double mk_t1 = idx2c_l1
     gen double mk_t2 = idx2c_l2
     gen double prem_t = mk_t - ct_t
-    drop `pvars'
     label var ct_t   "Log continuing-tenant rent (idxstay), year c"
     label var ct_t1  "Log continuing-tenant rent (idxstay), year c-1"
     label var ct_t2  "Log continuing-tenant rent (idxstay), year c-2"
@@ -961,6 +981,14 @@ if `hasprem' {
     }
 }
 else di as txt "ncd_exposures has no idxstay or idx2c (rerun new_cohab_desc.do): no D2, D3 or P rows."
+if inlist("`mainrent'", "idxstay", "idx2c") & `hasprem' {
+    di as txt "Note: mainrent = `mainrent' is one of the premium's two indexes, so rent_t"
+    di as txt "  repeats ct_t or mk_t and D2, D3 and P compare rent with itself. Set mainrent"
+    di as txt "  to idx2 or lnR_all for those rows."
+}
+foreach v in `mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1 `pvars' {
+    capture drop `v'
+}
 * D1h and P1h: log house prices in c, c-1 and c-2 (FHFA: CBSA index for
 * metros, State Nonmetropolitan index for state remainders when
 * new_cohab_desc.do found hpi_rem)
