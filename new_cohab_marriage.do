@@ -96,7 +96,9 @@
 *
 * Benchmarks (bench). T and M rows compare theta with the average couple. From
 * pooled counts on T1's cells, among cohabiting couples who set up a home
-* together in c (any origin): qbar = married in c+1, cbar = still cohabiting
+* together in c (both moved, any origin, or one moved in as the householder:
+* MOVEDIN is the householder's, so both kinds enter the d1 cohort; before
+* 10 Dec 2026 the denominator left out the second): qbar = married in c+1, cbar = still cohabiting
 * there in c+1, rbar = qbar + cbar (still together in that home). M2-M4 and M8
 * use qbar per year as a rough reference. N1-N3 and N5 use qbar too, as a
 * lower bound: qbar counts only marriages in the same home, N's y every
@@ -152,7 +154,7 @@ local lastout    2019                // last outcome year. 2020 is out (experime
                                      //   and 2021 too, since many weddings moved in 2020-21
 local pages      18 44               // ages in the person pass
 local agecuts    18 25 35 45         // age groups 18-24, 25-34, 35-44
-local mainrent   ""                  // rent measure, from ncd_exposures: "" = the one
+local mainrent   "lnR_all"           // rent measure, from ncd_exposures: "" = the one
                                      //   new_cohab_desc.do used (read from ncd_cells); or idx2
                                      //   or lnR_all
 local vintfe     0                   // 0 = unit x age and division x year x age effects, as in
@@ -622,7 +624,7 @@ if !`nofile' {
     * An ncm_pcells from before the N or D rows lacks their counts
     quietly describe using "`outdir'/ncm_pcells`tag'.dta", varlist
     local pvl `r(varlist)'
-    foreach v in pop_h0 pop_h1 n_new_h0 n_new_h1 n_d1c_r n_e2c_r n_e2c_o n_lk_r {
+    foreach v in pop_h0 pop_h1 n_new_h0 n_new_h1 n_d1c_r n_e2c_r n_e2c_o n_lk_r n_oneh {
         local okv : list v in pvl
         if !`okv' local need 1
     }
@@ -723,6 +725,12 @@ if `need' {
             gen byte d1      = hhc & movedin == 2 & stay & stay_sp
             gen double w_one    = perwt * (cohab & (stay + stay_sp == 1))
             gen double w_both   = perwt * (cohab & bothmv & dorig)
+            * One moved in, and the mover is the householder (the partner was
+            * there already). MOVEDIN is the householder's, so these couples
+            * enter the d1 cohort a year later; the benchmarks' denominator
+            * counts them
+            gen double w_oneh   = perwt * (hhc & cohab & ((relate == 1 & !stay & stay_sp) ///
+                | (relate != 1 & stay & !stay_sp)))
             gen double w_amb    = perwt * (cohab & bothmv & !dorig)
             gen double w_cstay  = perwt * (cohab & stay & stay_sp)
             gen double w_bmv1   = perwt * (cohab & bothmv & movedin == 1)
@@ -769,7 +777,8 @@ if `need' {
                 pop_h0 = w_pop_h0 pop_h1 = w_pop_h1 n_new_h0 = w_new_h0 ///
                 n_new_h1 = w_new_h1 n_d1c_r = w_d1c_r n_d1m_r = w_d1m_r ///
                 n_e2c_r = w_e2c_r n_e2m_r = w_e2m_r n_e2c_o = w_e2c_o n_e2m_o = w_e2m_o ///
-                n_lk_r = w_lk_r n_lk_o = w_lk_o (count) nobs = one, by(metro year age)
+                n_lk_r = w_lk_r n_lk_o = w_lk_o n_oneh = w_oneh (count) nobs = one, ///
+                by(metro year age)
         }
         if `have' append using `acc'
         save `acc', replace
@@ -779,6 +788,7 @@ if `need' {
     label var pop      "Weighted people"
     label var n_one    "New cohabitants, one partner moved in (as nc_popcells)"
     label var n_both   "New cohabitants, both moved, from different places (as nc_popcells)"
+    label var n_oneh   "New cohabitants, one moved in, the householder is the mover"
     label var n_amb    "Cohabitants, both moved from the same place (as nc_popcells)"
     label var n_cstay  "Cohabitants, both lived in this home a year ago"
     label var n_bmv1   "Cohabitants who both moved, householder moved in within 12 months"
@@ -869,7 +879,7 @@ _agegrp "`agecuts'"
 keep if agegrp < .
 collapse (sum) pop pop_h0 pop_h1 n_* nobs, by(metro year agegrp)
 foreach v in one both amb cstay mstay mone mboth mreloc many d1c d1m d1o cohab mar ///
-    d1c_r d1m_r e2c_r e2m_r e2c_o e2m_o lk_r lk_o {
+    d1c_r d1m_r e2c_r e2m_r e2c_o e2m_o lk_r lk_o oneh {
     gen double p_`v' = 1000 * n_`v' / pop
 }
 * p_new from each half of the households (N6)
@@ -879,6 +889,7 @@ label var p_new_h0 "New cohabitations, even-SERIAL households (per 1,000 of them
 label var p_new_h1 "New cohabitations, odd-SERIAL households (per 1,000 of them)"
 gen double p_new    = p_one + p_both
 gen double p_bany   = p_both + p_amb
+gen double p_coh0   = p_bany + p_oneh
 gen double p_mall   = p_mstay + p_mone + p_mboth + p_mreloc
 gen double p_mnew   = p_mone + p_mboth
 gen double p_mprior = p_mstay + p_mreloc
@@ -895,6 +906,8 @@ label var p_both   "New cohabitants: both moved, from different places (per 1,00
 label var p_amb    "Cohabitants: both moved from the same place (per 1,000)"
 label var p_new    "New cohabitations, p_one + p_both (per 1,000)"
 label var p_bany   "Cohabitants who both moved, any origin, p_both + p_amb (per 1,000)"
+label var p_oneh   "New cohabitants, one moved in, the householder is the mover (per 1,000)"
+label var p_coh0   "Couples who can enter the d1 cohort, p_bany + p_oneh (per 1,000)"
 label var p_cstay  "Cohabitants: both lived in this home a year ago (per 1,000)"
 label var p_cohab  "Living with an unmarried partner (per 1,000)"
 label var p_mar    "Married, spouse present (per 1,000)"
@@ -921,6 +934,26 @@ if `hasp' local hvars lnp_l0 lnp_l1 lnp_l2
 merge m:1 metro year using "`outdir'/ncd_exposures`tag'.dta", ///
     keepusing(`mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1 `pvars' `hvars') ///
     keep(master match) nogen
+* Check that the merge brought in the premium and price variables. If any is
+* missing, skip their rows (D2, D3, P; D1h, P1h) rather than stop
+foreach f in prem p {
+    if "`f'" == "prem" local fl idxstay_l0 idxstay_l1 idxstay_l2 idx2c_l0 idx2c_l1 idx2c_l2
+    else local fl lnp_l0 lnp_l1 lnp_l2
+    if `has`f'' {
+        foreach v of local fl {
+            capture confirm variable `v', exact
+            if _rc {
+                di as txt "`v' did not come in from ncd_exposures`tag'.dta: its rows are skipped."
+                local has`f' 0
+            }
+        }
+        if !`has`f'' {
+            foreach v of local fl {
+                capture drop `v'
+            }
+        }
+    }
+}
 * Rent as in new_cohab_desc.do's main results: log rent in c, c-1 and c-2. Its
 * rows' slopes are on rent_t, with rent_t1 and rent_t2 held fixed. rent_f1:
 * rent in c+1, held fixed too in T7-T8
@@ -928,7 +961,8 @@ gen double rent_t  = `mainrent'_l0
 gen double rent_t1 = `mainrent'_l1
 gen double rent_t2 = `mainrent'_l2
 gen double rent_f1 = `mainrent'_f1
-drop `mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1
+* The merged copies are dropped after the premium block below, which reads
+* idxstay_ and idx2c_ again when mainrent is one of them
 label var rent_t  "Log rent (`mainrent'), year c"
 label var rent_t1 "Log rent (`mainrent'), year c-1"
 label var rent_t2 "Log rent (`mainrent'), year c-2"
@@ -946,7 +980,6 @@ if `hasprem' {
     gen double mk_t1 = idx2c_l1
     gen double mk_t2 = idx2c_l2
     gen double prem_t = mk_t - ct_t
-    drop `pvars'
     label var ct_t   "Log continuing-tenant rent (idxstay), year c"
     label var ct_t1  "Log continuing-tenant rent (idxstay), year c-1"
     label var ct_t2  "Log continuing-tenant rent (idxstay), year c-2"
@@ -961,6 +994,14 @@ if `hasprem' {
     }
 }
 else di as txt "ncd_exposures has no idxstay or idx2c (rerun new_cohab_desc.do): no D2, D3 or P rows."
+if inlist("`mainrent'", "idxstay", "idx2c") & `hasprem' {
+    di as txt "Note: mainrent = `mainrent' is one of the premium's two indexes, so rent_t"
+    di as txt "  repeats ct_t or mk_t and D2, D3 and P compare rent with itself. Set mainrent"
+    di as txt "  to idx2 or lnR_all for those rows."
+}
+foreach v in `mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1 `pvars' {
+    capture drop `v'
+}
 * D1h and P1h: log house prices in c, c-1 and c-2 (FHFA: CBSA index for
 * metros, State Nonmetropolitan index for state remainders when
 * new_cohab_desc.do found hpi_rem)
@@ -1106,32 +1147,50 @@ di as txt "Cohabiting couples who both moved whose householder moved in within 1
 di as txt "  (MOVEDIN = 1; should be close to 100%): " as res %5.1f 100 * `a' / `b' as txt "%"
 
 * Benchmarks from the cohort, on T1's cells
-local tb rsample & p_bany < . & f1_d1m < . & f1_d1c < .
+local tb rsample & p_coh0 < . & f1_d1m < . & f1_d1c < .
 quietly count if `tb'
 if r(N) == 0 {
     di as error "No cells for the one-year follow-up: check MARRINYR and the years."
     exit 2000
 }
-foreach v in f1_d1m f1_d1c f1_d1t p_bany {
+foreach v in f1_d1m f1_d1c f1_d1t p_bany p_oneh p_one p_coh0 {
     quietly summarize `v' if `tb' [aw = pop]
     local m_`v' = r(mean)
 }
-local qbar  : display %9.6f `m_f1_d1m' / `m_p_bany'
-local cbar  : display %9.6f `m_f1_d1c' / `m_p_bany'
-local rbar  : display %9.6f `m_f1_d1t' / `m_p_bany'
-local qbar3 : display %9.6f 3 * `m_f1_d1m' / `m_p_bany'
-foreach s in qbar cbar rbar qbar3 {
+* Denominator: couples who can enter the cohort. MOVEDIN is the householder's,
+* so the d1 cohort holds couples who both moved (any origin) and couples in
+* which one partner moved in and that partner is the householder (p_coh0).
+* Before 10 Dec 2026 the denominator was p_bany alone (qbar0, cbar0, rbar0,
+* printed for comparison).
+local qbar  : display %9.6f `m_f1_d1m' / `m_p_coh0'
+local cbar  : display %9.6f `m_f1_d1c' / `m_p_coh0'
+local rbar  : display %9.6f `m_f1_d1t' / `m_p_coh0'
+local qbar3 : display %9.6f 3 * `m_f1_d1m' / `m_p_coh0'
+local qbar0 : display %9.6f `m_f1_d1m' / `m_p_bany'
+local cbar0 : display %9.6f `m_f1_d1c' / `m_p_bany'
+local rbar0 : display %9.6f `m_f1_d1t' / `m_p_bany'
+foreach s in qbar cbar rbar qbar3 qbar0 cbar0 rbar0 {
     local `s' = strtrim("``s''")
 }
 quietly summarize p_mstay if year >= 2008 & rsample & p_new < . [aw = pop]
 local a = r(mean)
 quietly summarize p_new if year >= 2008 & rsample & p_mstay < . [aw = pop]
 local lam = `a' / r(mean)
+di as txt _n "Couples who can enter the d1 cohort, per 1,000 people, on T1's cells:"
+di as txt "  both moved, any origin (p_bany)                  " as res %7.2f `m_p_bany'
+di as txt "  one moved in, the householder is the mover       " as res %7.2f `m_p_oneh' ///
+    as txt "  (" as res %4.1f 100 * `m_p_oneh' / `m_p_one' as txt "% of one-moved-in, " ///
+    as res %7.2f `m_p_one' as txt ")"
+di as txt "  together (p_coh0, the benchmarks' denominator)   " as res %7.2f `m_p_coh0'
 di as txt _n "Benchmarks: the average couple. Of cohabiting couples who set up a home together"
-di as txt "in c (both moved, any origin), the share seen in that home in c+1:"
-di as txt "  married in the past 12 months (qbar)             " as res %6.3f `qbar'
-di as txt "  still cohabiting (cbar)                          " as res %6.3f `cbar'
-di as txt "  together in that home, married or not (rbar)     " as res %6.3f `rbar'
+di as txt "in c (both moved, any origin, or one moved in as the householder), the share"
+di as txt "seen in that home in c+1 (in brackets: with p_bany alone as the denominator):"
+di as txt "  married in the past 12 months (qbar)             " as res %6.3f `qbar' ///
+    as txt "  [" as res %6.3f `qbar0' as txt "]"
+di as txt "  still cohabiting (cbar)                          " as res %6.3f `cbar' ///
+    as txt "  [" as res %6.3f `cbar0' as txt "]"
+di as txt "  together in that home, married or not (rbar)     " as res %6.3f `rbar' ///
+    as txt "  [" as res %6.3f `rbar0' as txt "]"
 di as txt "  The rest split up, moved again (together or apart) or left the unit."
 di as txt "Newlyweds who lived together in their home a year before, per new cohabitation,"
 di as txt "  same years (a steady-state ratio, all durations): " as res %6.3f `lam'
