@@ -536,6 +536,22 @@ if 1 {
     tempfile fh
     save `fh'
     if `remainders' {
+        * FHFA serves the file as .xls or .xlsx: if hpi_rem isn't found, try
+        * the other extension
+        capture confirm file "`hpi_rem'"
+        if _rc & "`hpi_rem'" != "" {
+            local hr2 ""
+            if lower(substr("`hpi_rem'", -4, .)) == ".xls" local hr2 "`hpi_rem'x"
+            if lower(substr("`hpi_rem'", -5, .)) == ".xlsx" ///
+                local hr2 = substr("`hpi_rem'", 1, length("`hpi_rem'") - 1)
+            if "`hr2'" != "" {
+                capture confirm file "`hr2'"
+                if !_rc {
+                    di as txt "`hpi_rem' not found; using `hr2'."
+                    local hpi_rem "`hr2'"
+                }
+            }
+        }
         capture confirm file "`hpi_rem'"
         if _rc {
             di as txt "`hpi_rem' not found: state remainders have no prices, so the price rows drop them."
