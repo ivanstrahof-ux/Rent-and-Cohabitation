@@ -152,7 +152,7 @@ local lastout    2019                // last outcome year. 2020 is out (experime
                                      //   and 2021 too, since many weddings moved in 2020-21
 local pages      18 44               // ages in the person pass
 local agecuts    18 25 35 45         // age groups 18-24, 25-34, 35-44
-local mainrent   ""                  // rent measure, from ncd_exposures: "" = the one
+local mainrent   "lnR_all"           // rent measure, from ncd_exposures: "" = the one
                                      //   new_cohab_desc.do used (read from ncd_cells); or idx2
                                      //   or lnR_all
 local vintfe     0                   // 0 = unit x age and division x year x age effects, as in
