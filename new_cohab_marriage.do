@@ -100,7 +100,8 @@
 * there in c+1, rbar = qbar + cbar (still together in that home). M2-M4 and M8
 * use qbar per year as a rough reference. N1-N3 and N5 use qbar too, as a
 * lower bound: qbar counts only marriages in the same home, N's y every
-* marriage. U rows: theta = -1 (U1, U2) or 0 (U3, U4) is full substitution;
+* marriage. N7-N8 put the cohort's marriage share itself on the left (see
+* _shratio and the N rows) and have no benchmark. U rows: theta = -1 (U1, U2) or 0 (U3, U4) is full substitution;
 * 0 (U1, U2) or 1 (U3, U4) is none. For each row,
 * expect = bench x slope of x is the y slope the benchmark implies, and
 * texp = expect / SE says how many standard errors that would be. A texp well
@@ -122,7 +123,8 @@
 * unit x year x single year of age); ncm_cells (unit x year x age group, with
 * every variable used, so any row can be rerun by hand); ncm_results (.dta and
 * .csv): for each row id, its first stage (coef fs), the follow-up slope (rf)
-* and theta (N0, an OLS benchmark: coef ols); ncm_dresults (.dta and .csv):
+* and theta (N0, an OLS benchmark: coef ols; N7-N8 add rfs, the share slope
+* scaled by the cohort size); ncm_dresults (.dta and .csv):
 * the D and P rows, one row per slope or difference.
 *
 * ncm_pcells built before the N or D rows lacks counts this version needs
@@ -423,6 +425,157 @@ program define _d1post
     _dlin `h' `id' "`spec'" "new - established renters" "rent_t_g1 - rent_t_g2"
     _dlin `h' `id' "`spec'" "new - established owners" "rent_t_g1 - rent_t_g3"
     _dlin `h' `id' "`spec'" "established renters - owners" "rent_t_g2 - rent_t_g3"
+end
+
+* _shratio: N7-N8, the d1 cohort's marriage share in c+1 on rent in c.
+*     _shratio q x z [controls] [if], h(handle) id(N7) sec(N) spec("...") ///
+*         absorb(<FE>) w(pop) wq(cohort weight) c(cohort size)
+* q is a share (married in the past year / that + still cohabiting) and is
+* weighted by the weighted people behind it (wq), the D rows' weights, so the
+* slope is that of the pooled share and small cohorts count for little. x is
+* weighted by people (w), as in every other row. Cells with an empty cohort
+* have no share and drop out, from x's regression too, so both slopes are on
+* the same cells. The weights differ, so _ratio's (y - x) regression can't
+* give the covariance; instead the two are stacked, one row per cell x
+* equation, each equation with its own fixed effects and slopes (so the
+* slopes equal separate regressions; with the slopes and fixed effects fully
+* interacted, rescaling either equation's weights changes neither its slope
+* nor the clustered covariance), clustered by unit.
+* theta: the share slope does not count marriages, so it is scaled by Cbar,
+* the cohort in c+1 (c(), per 1,000 people, mean on the row's cells weighted
+* by w): Cbar x dq/dr is the extra c+1 marriages from the cohort's rate
+* changing at its usual size, in N1's units. theta = that / slope of x: the
+* rate-change piece of N1's theta (N1's numerator also has qbar x the extra
+* couples and everyone outside the cohort). Cbar is treated as fixed. Fieller
+* set as in _ratio. Posts four rows: fs; rf (the share slope, per log point,
+* not per 1,000); rfs (Cbar x the share slope, per 1,000 people); theta.
+capture program drop _shratio
+program define _shratio
+    syntax varlist(min=3 numeric) [if], H(name) ID(string) SEC(string) SPEC(string) ///
+        ABSorb(string) W(varname) WQ(varname) C(varname)
+    gettoken q rest : varlist
+    gettoken x rest : rest
+    gettoken z ctl : rest
+    marksample touse
+    markout `touse' `w' `wq' `c'
+    quietly replace `touse' = 0 if `wq' <= 0
+    tempname bq vq sx vx cq sy vy cv kk th sth qa qb qc qd lo hi st fs prf pfs r1 r2
+    quietly count if `touse'
+    if r(N) == 0 {
+        noisily di as error "  `id': no cells with a cohort"
+        exit
+    }
+    quietly summarize `c' if `touse' [aw = `w']
+    local cb = r(mean)
+    quietly summarize `q' if `touse' [aw = `wq']
+    local ym = r(mean)
+    quietly summarize `x' if `touse' [aw = `w']
+    local xm = r(mean)
+    quietly summarize `wq' if `touse', meanonly
+    local wqm = r(mean)
+    quietly summarize year if `touse', meanonly
+    local ylo = r(min)
+    local yhi = r(max)
+    local avars : subinstr local absorb "#" " ", all
+    local keepv metro year `avars' `q' `x' `z' `ctl' `w' `wq'
+    local keepv : list uniq keepv
+    preserve
+        quietly keep if `touse'
+        keep `keepv'
+        tempvar cid eq dep wt
+        quietly gen long `cid' = _n
+        quietly expand 2
+        quietly bysort `cid': gen byte `eq' = _n          // 1: the share, 2: x
+        quietly gen double `dep' = cond(`eq' == 1, `q', `x')
+        quietly gen double `wt'  = cond(`eq' == 1, `wq', `w')
+        local rx
+        foreach v in `z' `ctl' {
+            forvalues e = 1/2 {
+                quietly gen double `v'_e`e' = `v' * (`eq' == `e')
+                local rx `rx' `v'_e`e'
+            }
+        }
+        local sabs
+        foreach t of local absorb {
+            local sabs `sabs' `t'#`eq'
+        }
+        capture quietly reghdfe `dep' `rx' [aw = `wt'], absorb(`sabs') vce(cluster metro)
+        if _rc {
+            noisily di as error "  `id': stacked reghdfe failed (rc = " _rc ")"
+            exit
+        }
+        scalar `bq' = _b[`z'_e1]
+        scalar `vq' = _se[`z'_e1]^2
+        scalar `sx' = _b[`z'_e2]
+        scalar `vx' = _se[`z'_e2]^2
+        matrix `cq' = e(V)
+        scalar `cv' = el(`cq', rownumb(`cq', "`z'_e1"), colnumb(`cq', "`z'_e2"))
+        local df = e(df_r)
+        local G  = e(N_clust)
+        quietly count if e(sample) & `eq' == 1
+        local N  = r(N)
+    restore
+    scalar `sy'  = `cb' * `bq'
+    scalar `vy'  = `cb'^2 * `vq'
+    scalar `cv'  = `cb' * `cv'
+    scalar `kk'  = invttail(`df', 0.025)^2
+    scalar `fs'  = `sx'^2 / `vx'
+    scalar `prf' = 2 * ttail(`df', abs(`bq') / sqrt(`vq'))
+    scalar `pfs' = 2 * ttail(`df', abs(`sx') / sqrt(`vx'))
+    scalar `th'  = cond(`sx' != 0, `sy' / `sx', .)
+    scalar `sth' = sqrt(max(0, `vy' - 2 * `th' * `cv' + `th'^2 * `vx')) / abs(`sx')
+    scalar `qa' = `sx'^2 - `kk' * `vx'
+    scalar `qb' = -2 * (`sx' * `sy' - `kk' * `cv')
+    scalar `qc' = `sy'^2 - `kk' * `vy'
+    scalar `qd' = `qb'^2 - 4 * `qa' * `qc'
+    scalar `lo' = .
+    scalar `hi' = .
+    scalar `st' = 3
+    if scalar(`qa') > 0 & scalar(`qd') >= 0 {
+        scalar `lo' = (-`qb' - sqrt(`qd')) / (2 * `qa')
+        scalar `hi' = (-`qb' + sqrt(`qd')) / (2 * `qa')
+        scalar `st' = 1
+    }
+    else if scalar(`qa') < 0 & scalar(`qd') > 0 {
+        scalar `r1' = (-`qb' - sqrt(`qd')) / (2 * `qa')
+        scalar `r2' = (-`qb' + sqrt(`qd')) / (2 * `qa')
+        scalar `lo' = min(`r1', `r2')
+        scalar `hi' = max(`r1', `r2')
+        scalar `st' = 2
+    }
+    local sset "every value"
+    if scalar(`st') < 3 {
+        local sa : display %7.2f scalar(`lo')
+        local sb : display %7.2f scalar(`hi')
+        local sa = strtrim("`sa'")
+        local sb = strtrim("`sb'")
+        if scalar(`st') == 1 local sset "[`sa', `sb']"
+        else local sset "outside (`sa', `sb')"
+    }
+    di as txt "  " %-3s "`id'" " `spec'"
+    di as txt "      cells " as res `N' as txt ", mean share " as res %5.3f `ym' ///
+        as txt ", weighted people per cohort " as res %8.0fc `wqm' as txt ", Cbar " ///
+        as res %5.2f `cb' as txt " per 1,000"
+    di as txt "      share slope " as res %7.4f scalar(`bq') as txt " (" as res %6.4f ///
+        sqrt(scalar(`vq')) as txt "), p " as res %5.3f scalar(`prf') as txt ///
+        ", elasticity " as res %6.3f scalar(`bq') / `ym' as txt ";  Cbar x slope " ///
+        as res %7.3f scalar(`sy') as txt " (" as res %6.3f sqrt(scalar(`vy')) as txt ")"
+    di as txt "      x slope " as res %6.3f scalar(`sx') as txt " (F " as res %5.1f ///
+        scalar(`fs') as txt ");  theta " as res %6.3f scalar(`th') as txt ///
+        ", 95% set `sset'"
+    post `h' ("`id'") ("`sec'") ("`x'") ("`z'") ("`spec'") ("fs") (scalar(`sx')) ///
+        (sqrt(scalar(`vx'))) (scalar(`pfs')) (`N') (`G') (`xm') (.) (.) (.) (.) ///
+        (2.8 * sqrt(scalar(`vx'))) (.) (.) (.) (scalar(`fs')) (.) (`ylo') (`yhi')
+    post `h' ("`id'") ("`sec'") ("`q'") ("`x'") ("`spec'") ("rf") (scalar(`bq')) ///
+        (sqrt(scalar(`vq'))) (scalar(`prf')) (`N') (`G') (`ym') (`xm') (.) (.) (.) ///
+        (2.8 * sqrt(scalar(`vq'))) (.) (.) (.) (scalar(`fs')) (.) (`ylo') (`yhi')
+    post `h' ("`id'") ("`sec'") ("`q'") ("`x'") ("`spec'") ("rfs") (scalar(`sy')) ///
+        (sqrt(scalar(`vy'))) (scalar(`prf')) (`N') (`G') (`cb') (`xm') (.) (.) (.) ///
+        (2.8 * sqrt(scalar(`vy'))) (.) (.) (.) (scalar(`fs')) (.) (`ylo') (`yhi')
+    post `h' ("`id'") ("`sec'") ("`q'") ("`x'") ("`spec'") ("theta") (scalar(`th')) ///
+        (scalar(`sth')) (scalar(`prf')) (`N') (`G') (`ym') (`xm') (.) (.) (.) (.) ///
+        (scalar(`lo')) (scalar(`hi')) (scalar(`st')) (scalar(`fs')) (.) ///
+        (`ylo') (`yhi')
 end
 
 *==============================================================================
@@ -873,6 +1026,15 @@ gen double dfl_mall = f1_mall - l1_mall
 label var f1_mall  "In c+1: p_mall, all newlyweds living with their spouse"
 label var l1_mall  "In c-1: p_mall (placebo)"
 label var dfl_mall "f1_mall - l1_mall"
+* N7-N8: the d1 cohort's marriage share in c+1, married in the past 12 months /
+* (that + still cohabiting) among couples in a home set up 13-23 months before,
+* both there a year before, any tenure (T1's and T2's people); the weighted
+* people behind it (its weight); and the cohort itself per 1,000 people (Cbar's
+* source). Cells with no such couples have no share.
+gen double f1_wd1 = F1.n_d1m + F1.n_d1c
+gen double f1_qd1 = F1.n_d1m / f1_wd1 if year + 1 >= 2008 & f1_wd1 > 0
+label var f1_wd1 "In c+1: weighted people behind f1_qd1"
+label var f1_qd1 "In c+1: d1 cohort's marriage share, d1m / (d1m + d1c)"
 * D rows: marriage rates in c+1, married in the past year / (that + still
 * cohabiting), for new renters (home set up 13-23 months before), established
 * renters and established owners (home set up 2+ years before), all both in
@@ -982,7 +1144,9 @@ di as txt "  turned into marriages within 3 years (Copen, Daniels and Mosher 201
 *    T  one year:    y in c+1 (the cohort that set up a home in c), x in c
 *    M  three years: y in c+1, c+2, c+3 or summed, x in c (M4: summed c to c+2)
 *    N  one year:    all newlyweds in c+1 (placebo: c-1), x = new cohabitations
-*                    in c; every N row on the same cells (s_n)
+*                    in c; every N row on the same cells (s_n; N7-N8 less
+*                    cells with an empty cohort). N7-N8: y is the cohort's
+*                    marriage share in c+1
 *    Rent as in new_cohab_desc.do's main results: log rent in c, c-1 and c-2
 *    (rents: rent_t rent_t1 rent_t2) in every regression, y's and x's alike,
 *    and every slope is the one on rent_t, rent in c with rent in c-1 and c-2
@@ -1119,6 +1283,25 @@ post `H' ("N0") ("N") ("f1_mall") ("p_new") ///
 drop `so'
 _ratio f1_mall p_new_h1 p_new_h0 `rents' if s_n, h(`H') id(N6) sec(N) absorb(`fe') w(pop) ///
     spec("Benchmark: N0 with odd-half p_new instrumented by even-half p_new")
+
+* N7: the direct test of whether rent goes with cohabitors' marriage rate. y is
+* the share of the cohort (couples in a home set up in c, seen in that home in
+* c+1) married in the past year, so it drops everyone outside the cohort and
+* doesn't rise just because there are more couples. Its slope dq/dr is the
+* result; theta (Cbar x dq/dr over p_new's slope, see _shratio) is the part of
+* N1's theta that comes from the rate changing, for comparison with N1. N1's
+* numerator = qbar x the extra couples + Cbar x dq/dr + everyone else, roughly.
+* dq/dr mixes a change in the same couples' behavior with a change in who is in
+* the cohort (the marginal couples may marry less); T1's theta against qbar
+* checks the latter. The cohort is mostly couples who moved together (it can't
+* be split by where they lived in c), and couples who move again or split drop
+* out, so q is among those still in the home. D1's new renters are the
+* rented-home version, on other cells. N8: N7 holding rent in c+1 fixed (as N2).
+* On N1's cells (s_n), less those with an empty cohort.
+_shratio f1_qd1 p_new `rents' if s_n, h(`H') id(N7) sec(N) absorb(`fe') w(pop) ///
+    wq(f1_wd1) c(f1_d1t) spec("c+1: marriage share of the cohort (Cbar x slope) / new cohabitations")
+_shratio f1_qd1 p_new `rents' rent_f1 if s_n, h(`H') id(N8) sec(N) absorb(`fe') w(pop) ///
+    wq(f1_wd1) c(f1_d1t) spec("N7, holding rent in c+1 fixed")
 postclose `H'
 
 *==============================================================================
@@ -1386,7 +1569,7 @@ drop s_d
 *==============================================================================
 di as txt _n "{hline 78}" _n "5. Summary" _n "{hline 78}"
 use "`outdir'/ncm_results`tag'.dta", clear
-label var coef    "fs: slope of x; rf: slope of y; theta: y slope / x slope"
+label var coef    "fs: slope of x; rf: slope of y; rfs: N7-N8's Cbar x rf; theta: y slope / x slope"
 label var dep     "y (rf, theta) or x (fs)"
 label var xvar    "x (rf, theta) or the regressor (fs)"
 label var bench   "Benchmark theta"
@@ -1501,6 +1684,13 @@ di as txt "    that rent in c doesn't predict. N0 is biased toward 0 by sampling
 di as txt "    N6 isn't; N6's x slope is the reliability of a half-sample p_new. N1 vs"
 di as txt "    N6 differing can mean different marriage rates or rent reaching marriages"
 di as txt "    another way; N4 tells which is likelier."
+di as txt "    N7-N8: y is the marriage share of the cohort in c+1 (part A: per log"
+di as txt "    point, not per 1,000; elasticity in section 4), weighted by the"
+di as txt "    couples behind it. It is the direct test of whether rent goes with"
+di as txt "    the marriage rate of cohabitors, though it mixes a change in behavior with a"
+di as txt "    change in who is in the cohort. theta scales it by the cohort size"
+di as txt "    (Cbar): the part of the N1 theta from the rate changing. The N1 theta less"
+di as txt "    the N7 theta is the extra couples at the usual rate plus everyone else."
 di as txt "  D, marriage rates in c+1 by group (part D). Established groups formed"
 di as txt "    before c, so their slopes are rent's association with marriage apart"
 di as txt "    from the extra couples. new - established = s x (q1 - q0) + the"
