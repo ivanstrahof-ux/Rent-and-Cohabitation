@@ -1138,10 +1138,6 @@ include "`build'"
 *    in new_cohab_desc_checks.do _l0, _l1, _f1 and _f2). Also the
 *    renter households behind the ACS indexes (nR_all, n2) and idx2's
 *    sampling variance (v2), which that file's large-unit and noise rows use.
-*    With nc_hhinfo, also the continuing-tenant index (idxstay) and idx2
-*    without cohabiting householders (idx2c), with their households and
-*    sampling variances (nst, vst, n2c, v2c), for new_cohab_marriage.do's D3
-*    and P rows. No row here uses them.
 *    And the Bartik shock in t and t-1 (bartik_l0, bartik_l1) and the
 *    employment rate (emprate, year t), built below from nc_employment: the
 *    income, movi and smi rows use the Bartik shock with ctlset = inc bartik,
@@ -1206,17 +1202,13 @@ merge 1:1 metro year using "`outdir'/nc_fhfa`tag'.dta", keepusing(lnp) keep(mast
 quietly describe using "`outdir'/nc_rents`tag'.dta", varlist
 local rvl `r(varlist)'
 local rkeep idx2 lnR_all
-* idxstay (continuing tenants) and idx2c (idx2 without cohabiting
-* householders) come with nc_hhinfo; new_cohab_marriage.do's D3 and P rows use
-* them. Missing when nc_rents lacks them.
-local ropt nR_all n2 v2 idxstay idx2c vst nst v2c n2c
-foreach v of local ropt {
+foreach v in nR_all n2 v2 {
     local okv : list v in rvl
     if `okv' local rkeep `rkeep' `v'
 }
 merge 1:1 metro year using "`outdir'/nc_rents`tag'.dta", keepusing(`rkeep') ///
     keep(master match) nogen
-foreach v of local ropt {
+foreach v in nR_all n2 v2 {
     capture confirm variable `v'
     if _rc gen double `v' = .
 }
@@ -1256,7 +1248,7 @@ foreach zn of local zori_names {
     if !_rc local zvars `zvars' `zn'
 }
 xtset metro year
-foreach v in idx2 lnR_all idxstay idx2c `zvars' lnp `ivl' {
+foreach v in idx2 lnR_all `zvars' lnp `ivl' {
     gen double `v'_x  = (`v' + L.`v') / 2
     gen double `v'_l0 = `v'
     gen double `v'_l1 = L.`v'
@@ -1280,8 +1272,6 @@ if `hasemp' {
 di as txt "Rent timing (rtime = `rtime'): rents, prices and income in _x are the `rtlab'."
 label var idx2_x    "Log ACS market rent (idx2, recent movers), `rtlab'"
 label var lnR_all_x "Log ACS all-renter rent index, `rtlab'"
-label var idxstay_x "Log ACS continuing-tenant rent index (idxstay), `rtlab'"
-label var idx2c_x   "Log ACS market rent without cohabiting householders (idx2c), `rtlab'"
 label var lnp_x     "Log FHFA price index, `rtlab'"
 foreach zn of local zvars {
     label var `zn'_x "Log ZORI (`zn'), `rtlab'"
@@ -1311,7 +1301,7 @@ label var v2 "Sampling variance of idx2 (year t)"
 di as txt "Rent measures with data: `rlist'. Main: `mainrent'."
 local ekeep
 if `hasemp' local ekeep emprate
-keep metro year *_x *_l0 *_l1 *_l2 *_f1 *_f2 nR_all n2 v2 vst nst v2c n2c `ekeep'
+keep metro year *_x *_l0 *_l1 *_l2 *_f1 *_f2 nR_all n2 v2 `ekeep'
 local svars
 foreach v in `rlist' lnp `ivl' {
     local svars `svars' `v'_x

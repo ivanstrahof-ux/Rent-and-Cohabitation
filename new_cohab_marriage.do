@@ -64,18 +64,13 @@
 *      association with marriage apart from the extra couples; new renters'
 *      slope adds the extra couples. new - established = s x (q1 - q0) + the
 *      difference in rent's direct effects, s being the share of the new
-*      cohort rent adds per log point. D1 uses market rent; D2 each group's
-*      own rent (new renters: idx2c, market rent without cohabiting
-*      householders; established renters: idxstay, continuing tenants); D3
-*      the new-lease premium (idx2c - idxstay), with idxstay held fixed.
-*      D1p and D1h: D1 on the cells with house prices, without and with log
-*      house prices held fixed (owners pay no rent: does their slope on rent
-*      come from housing wealth?).
-*   P  The premium on its own: established couples' marriage rates in c (P1;
-*      they don't pay the premium, so about 0 means it doesn't reach
-*      marriages directly), and new cohabitations in c (P2, its first stage).
-*      P1p and P1h: P1 on the cells with house prices, without and with them
-*      held fixed.
+*      cohort rent adds per log point. D1: each group's slope on market rent
+*      and the differences. D1s: D1 as a subtraction. If rent's direct effect
+*      is the same for new and established couples, subtracting the
+*      established group's slope from new renters' leaves s x (q1 - q0), so
+*          q1 = q0 + (new - established) / s,
+*      the extra couples' marriage rate in c+1, with a Fieller 95% set that
+*      counts the error in s, and the p-value of q1 = 0 (they never marry).
 *
 * Rent, as in new_cohab_desc.do's main results: log rent in c, c-1 and c-2
 * (rent_t, rent_t1, rent_t2), with unit x age and division x year x age fixed
@@ -109,9 +104,7 @@
 * Inputs, in outdir, from new_cohab_desc.do (same sfx and remainders):
 * nc_metros, nc_metro_division, nc_hhmovedin, nc_hhinfo (householders' tenure,
 * for the D rows), nc_popcells, ncd_exposures, and ncd_cells (only for the
-* rent measure that run used, with mainrent = ""). D2, D3 and P need idxstay
-* and idx2c in ncd_exposures (new_cohab_desc_build.do builds them with
-* nc_hhinfo); without them those rows are skipped.
+* rent measure that run used, with mainrent = "").
 * The person pass needs MARRINYR. If the person extracts don't have it, revise
 * them on IPUMS USA to add it, or make one small extract instead: the ACS
 * 2008-2019 1-year samples, variable MARRINYR (IPUMS adds YEAR, SERIAL and
@@ -123,7 +116,8 @@
 * every variable used, so any row can be rerun by hand); ncm_results (.dta and
 * .csv): for each row id, its first stage (coef fs), the follow-up slope (rf)
 * and theta (N0, an OLS benchmark: coef ols); ncm_dresults (.dta and .csv):
-* the D and P rows, one row per slope or difference.
+* the D rows, one row per slope, difference or implied rate (lo and hi: the
+* Fieller 95% set of D1s's implied rates; settype as in ncm_results).
 *
 * ncm_pcells built before the N or D rows lacks counts this version needs
 * (the half-sample counts, the established and leakage counts); the file then
@@ -213,22 +207,6 @@ foreach s in l0 l1 l2 f1 {
         exit 111
     }
 }
-* D2, D3 and P: the continuing-tenant index (idxstay) and the market index
-* without cohabiting householders (idx2c) in c, c-1 and c-2
-local hasprem 1
-foreach r in idxstay idx2c {
-    foreach s in l0 l1 l2 {
-        local okr : list posof "`r'_`s'" in evl
-        if `okr' == 0 local hasprem 0
-    }
-}
-* D1h and P1h: log FHFA house prices (lnp) in c, c-1 and c-2
-local hasp 1
-foreach s in l0 l1 l2 {
-    local okr : list posof "lnp_`s'" in evl
-    if `okr' == 0 local hasp 0
-}
-
 capture log close ncm
 log using "`outdir'/new_cohab_marriage`tag'.log", replace text name(ncm)
 di as txt "Started " c(current_date) " " c(current_time)
@@ -394,11 +372,11 @@ program define _ratio
         (`ylo') (`yhi')
 end
 
-* _dlin: one slope or difference of the D and P rows, after their reghdfe.
+* _dlin: one slope or difference of the D rows, after their reghdfe.
 *     _dlin handle id "spec" "term" "expression"
 * The expression is lincom's (a coefficient, or a difference of two); p uses
 * the regression's residual degrees of freedom. Displays the row and posts
-* id spec term b se p N G to the D results file.
+* id spec term b se p N G (lo hi settype missing) to the D results file.
 capture program drop _dlin
 program define _dlin
     args h id spec term expr
@@ -408,7 +386,8 @@ program define _dlin
     local p  = 2 * ttail(e(df_r), abs(`b' / `se'))
     di as txt "    " %-40s "`term'" as res %9.4f `b' as txt " (" as res %7.4f `se' ///
         as txt "), p " as res %5.3f `p'
-    post `h' ("`id'") ("`spec'") ("`term'") (`b') (`se') (`p') (e(N)) (e(N_clust))
+    post `h' ("`id'") ("`spec'") ("`term'") (`b') (`se') (`p') (e(N)) (e(N_clust)) ///
+        (.) (.) (.)
 end
 
 * _d1post: D1's six rows (each group's slope on rent in c and the three
@@ -423,6 +402,90 @@ program define _d1post
     _dlin `h' `id' "`spec'" "new - established renters" "rent_t_g1 - rent_t_g2"
     _dlin `h' `id' "`spec'" "new - established owners" "rent_t_g1 - rent_t_g3"
     _dlin `h' `id' "`spec'" "established renters - owners" "rent_t_g2 - rent_t_g3"
+end
+
+* _dsub: D1 as a subtraction, after the stacked regression with a fourth
+* group, the extra couples' first stage (p_both on the same rents and cells).
+*     _dsub handle "label" established-coefficient M q0
+* a = rent_t_g1 - the established group's coefficient: rent's association
+* with new renters' marriage rate in c+1, less its direct effect measured on
+* the established group. b = rent_t_g4, the extra couples per 1,000 people
+* per log point; M = the pool they join per 1,000 people (mean p_bany), so
+* s = b / M. With equal direct effects, a = s x (q1 - q0), so
+*     q1 - q0 = M a / b,   q1 = q0 + M a / b,
+* q0 being new renters' mean rate. The 95% set is Fieller's for a / b (it
+* counts b's error and Cov(a, b), as _ratio does), scaled by M and, for q1,
+* shifted by q0; settype as _ratio's. p of q1 - q0 = 0 is a's p. p of q1 = 0
+* (the extra couples never marry) tests a + (q0 / M) b = 0. Both p-values
+* hold however weak b is; the SE (delta method) doesn't.
+capture program drop _dsub
+program define _dsub
+    args h lab cg M q0
+    tempname a b va vb cv kk th sth qa qb qc qd lo hi st r1 r2 pa pq c
+    quietly lincom rent_t_g1 - `cg'
+    scalar `a'  = r(estimate)
+    scalar `va' = r(se)^2
+    scalar `b'  = _b[rent_t_g4]
+    scalar `vb' = _se[rent_t_g4]^2
+    quietly lincom rent_t_g1 - `cg' - rent_t_g4
+    scalar `cv' = (`va' + `vb' - r(se)^2) / 2
+    local df = e(df_r)
+    local N  = e(N)
+    local G  = e(N_clust)
+    scalar `kk' = invttail(`df', 0.025)^2
+    scalar `pa' = 2 * ttail(`df', abs(`a') / sqrt(`va'))
+    scalar `c'  = `q0' / `M'
+    scalar `pq' = 2 * ttail(`df', abs(`a' + `c' * `b') / ///
+        sqrt(max(1e-300, `va' + `c'^2 * `vb' + 2 * `c' * `cv')))
+    scalar `th'  = cond(`b' != 0, `a' / `b', .)
+    scalar `sth' = sqrt(max(0, `va' - 2 * `th' * `cv' + `th'^2 * `vb')) / abs(`b')
+    * Fieller set for a / b: qa t0^2 + qb t0 + qc <= 0
+    scalar `qa' = `b'^2 - `kk' * `vb'
+    scalar `qb' = -2 * (`a' * `b' - `kk' * `cv')
+    scalar `qc' = `a'^2 - `kk' * `va'
+    scalar `qd' = `qb'^2 - 4 * `qa' * `qc'
+    scalar `lo' = .
+    scalar `hi' = .
+    scalar `st' = 3
+    if scalar(`qa') > 0 & scalar(`qd') >= 0 {
+        scalar `lo' = (-`qb' - sqrt(`qd')) / (2 * `qa')
+        scalar `hi' = (-`qb' + sqrt(`qd')) / (2 * `qa')
+        scalar `st' = 1
+    }
+    else if scalar(`qa') < 0 & scalar(`qd') > 0 {
+        scalar `r1' = (-`qb' - sqrt(`qd')) / (2 * `qa')
+        scalar `r2' = (-`qb' + sqrt(`qd')) / (2 * `qa')
+        scalar `lo' = min(`r1', `r2')
+        scalar `hi' = max(`r1', `r2')
+        scalar `st' = 2
+    }
+    * Sets for q1 - q0 (x M) and q1 (x M, + q0), as text
+    foreach k in d q {
+        local sh = cond("`k'" == "q", `q0', 0)
+        local set`k' "every value"
+        if scalar(`st') < 3 {
+            local sa : display %6.3f `M' * scalar(`lo') + `sh'
+            local sb : display %6.3f `M' * scalar(`hi') + `sh'
+            local sa = strtrim("`sa'")
+            local sb = strtrim("`sb'")
+            if scalar(`st') == 1 local set`k' "[`sa', `sb']"
+            else local set`k' "outside (`sa', `sb')"
+        }
+    }
+    di as txt "    less `lab': new - established " as res %7.4f scalar(`a') as txt " (" ///
+        as res %6.4f sqrt(scalar(`va')) as txt "), p " as res %5.3f scalar(`pa')
+    di as txt "        q1 - q0 " as res %7.3f `M' * scalar(`th') as txt ", 95% set `setd'"
+    di as txt "        q1      " as res %7.3f `q0' + `M' * scalar(`th') as txt ///
+        ", 95% set `setq';  p of q1 = 0 (never marry): " as res %5.3f scalar(`pq')
+    local spec "Subtraction: q1 = q0 + (new - established) / s"
+    post `h' ("D1s") ("`spec'") ("new - `lab'") (scalar(`a')) (sqrt(scalar(`va'))) ///
+        (scalar(`pa')) (`N') (`G') (.) (.) (.)
+    post `h' ("D1s") ("`spec'") ("q1 - q0, less `lab'") (`M' * scalar(`th')) ///
+        (`M' * scalar(`sth')) (scalar(`pa')) (`N') (`G') (`M' * scalar(`lo')) ///
+        (`M' * scalar(`hi')) (scalar(`st'))
+    post `h' ("D1s") ("`spec'") ("q1, less `lab'") (`q0' + `M' * scalar(`th')) ///
+        (`M' * scalar(`sth')) (scalar(`pq')) (`N') (`G') (`q0' + `M' * scalar(`lo')) ///
+        (`q0' + `M' * scalar(`hi')) (scalar(`st'))
 end
 
 *==============================================================================
@@ -761,12 +824,8 @@ label var p_d1o    "Home set up 13-23 months ago, both there a year ago: married
 label var p_d1t    "p_d1c + p_d1m: together in that home, unmarried a year ago"
 
 merge m:1 metro using "`outdir'/nc_metro_division`tag'.dta", keepusing(division) keep(match) nogen
-local pvars
-if `hasprem' local pvars idxstay_l0 idxstay_l1 idxstay_l2 idx2c_l0 idx2c_l1 idx2c_l2
-local hvars
-if `hasp' local hvars lnp_l0 lnp_l1 lnp_l2
 merge m:1 metro year using "`outdir'/ncd_exposures`tag'.dta", ///
-    keepusing(`mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1 `pvars' `hvars') ///
+    keepusing(`mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1) ///
     keep(master match) nogen
 * Rent as in new_cohab_desc.do's main results: log rent in c, c-1 and c-2. Its
 * rows' slopes are on rent_t, with rent_t1 and rent_t2 held fixed. rent_f1:
@@ -783,49 +842,6 @@ label var rent_f1 "Log rent (`mainrent'), year c+1"
 gen byte rsample = rent_t < . & rent_t1 < . & rent_t2 < .
 label var rsample "Rent in c, c-1 and c-2 (as the main results' cells)"
 local rents rent_t rent_t1 rent_t2
-* D2, D3 and P: continuing-tenant rent (ct_), market rent without cohabiting
-* householders (mk_), and the new-lease premium mk_t - ct_t
-if `hasprem' {
-    gen double ct_t  = idxstay_l0
-    gen double ct_t1 = idxstay_l1
-    gen double ct_t2 = idxstay_l2
-    gen double mk_t  = idx2c_l0
-    gen double mk_t1 = idx2c_l1
-    gen double mk_t2 = idx2c_l2
-    gen double prem_t = mk_t - ct_t
-    drop `pvars'
-    label var ct_t   "Log continuing-tenant rent (idxstay), year c"
-    label var ct_t1  "Log continuing-tenant rent (idxstay), year c-1"
-    label var ct_t2  "Log continuing-tenant rent (idxstay), year c-2"
-    label var mk_t   "Log market rent without cohabiting householders (idx2c), year c"
-    label var mk_t1  "Log market rent without cohabiting householders (idx2c), year c-1"
-    label var mk_t2  "Log market rent without cohabiting householders (idx2c), year c-2"
-    label var prem_t "New-lease premium, idx2c - idxstay, year c"
-    quietly count if prem_t < .
-    if r(N) == 0 {
-        local hasprem 0
-        di as txt "idxstay and idx2c have no data in common: no D2, D3 or P rows."
-    }
-}
-else di as txt "ncd_exposures has no idxstay or idx2c (rerun new_cohab_desc.do): no D2, D3 or P rows."
-* D1h and P1h: log house prices in c, c-1 and c-2 (FHFA: CBSA index for
-* metros, State Nonmetropolitan index for state remainders when
-* new_cohab_desc.do found hpi_rem)
-if `hasp' {
-    gen double hp_t  = lnp_l0
-    gen double hp_t1 = lnp_l1
-    gen double hp_t2 = lnp_l2
-    drop `hvars'
-    label var hp_t  "Log FHFA house price index, year c"
-    label var hp_t1 "Log FHFA house price index, year c-1"
-    label var hp_t2 "Log FHFA house price index, year c-2"
-    quietly count if hp_t < . & metro >= 90000
-    if r(N) == 0 {
-        di as txt "No state remainder has house prices: D1h and P1h leave them out (D1p and P1p"
-        di as txt "show what leaving them out does on its own)."
-    }
-}
-else di as txt "ncd_exposures has no lnp in c, c-1 and c-2: no D1h or P1h rows."
 * N3: newlyweds in c+1 among the same people one year older. For each age a of
 * the cell's age group in c, people aged a+1 in c+1 (a1_mall, per 1,000 of
 * them; p_mall's measure). The person pass stops at 44, so for the oldest group
@@ -884,21 +900,12 @@ gen double f1_weo = F1.n_e2m_o + F1.n_e2c_o
 gen double f1_rnr = F1.n_d1m_r / f1_wnr if year + 1 >= 2008
 gen double f1_rer = F1.n_e2m_r / f1_wer if year + 1 >= 2008
 gen double f1_reo = F1.n_e2m_o / f1_weo if year + 1 >= 2008
-* The same established rates in c (P1)
-gen double w0_er = n_e2m_r + n_e2c_r
-gen double w0_eo = n_e2m_o + n_e2c_o
-gen double r0_er = n_e2m_r / w0_er if year >= 2008
-gen double r0_eo = n_e2m_o / w0_eo if year >= 2008
 label var f1_rnr "In c+1: marriage rate, new renters (home set up 13-23 months before)"
 label var f1_rer "In c+1: marriage rate, established renters (home 2+ years)"
 label var f1_reo "In c+1: marriage rate, established owners (home 2+ years)"
 label var f1_wnr "In c+1: weighted people behind f1_rnr"
 label var f1_wer "In c+1: weighted people behind f1_rer"
 label var f1_weo "In c+1: weighted people behind f1_reo"
-label var r0_er  "Marriage rate, established renters, year c"
-label var r0_eo  "Marriage rate, established owners, year c"
-label var w0_er  "Weighted people behind r0_er"
-label var w0_eo  "Weighted people behind r0_eo"
 * Fixed effects of new_cohab_desc.do's main results, rung 5 (lad5): unit x age
 * and division x year x age, no MIGPUMA vintage effects. vintfe = 1 makes the
 * unit x age effects unit x age x vintage instead
@@ -1122,7 +1129,7 @@ _ratio f1_mall p_new_h1 p_new_h0 `rents' if s_n, h(`H') id(N6) sec(N) absorb(`fe
 postclose `H'
 
 *==============================================================================
-* 4b. D and P rows: couples by how long they have lived in their home
+* 4b. D rows: couples by how long they have lived in their home
 *    Groups, in c+1, among householder couples who both lived in the home a
 *    year before and were unmarried then (cohabiting, or married in the past
 *    12 months): 1 new renters (home set up 13-23 months before), 2
@@ -1139,35 +1146,36 @@ postclose `H'
 *    Stacked: one row per cell x group, each group with its own unit x age and
 *    division x year x age effects and its own slopes (so the slopes equal
 *    separate regressions), clustered by unit, so the differences have SEs.
-*    Weights: the weighted couples (people) behind each rate. Every D1 row is
-*    on cells with all three rates (s_d); D2-D3 also need the premium (s_p).
-*      D1  market rent (`mainrent') in c, c-1 and c-2
-*      D2  each group's own rent in c, c-1 and c-2: new renters idx2c,
-*          established renters idxstay (owners left out)
-*      D3  the new-lease premium in c (idx2c - idxstay), with idxstay in c,
-*          c-1 and c-2 held fixed
-*      P1  established renters' and owners' marriage rates in c on the
-*          premium, idxstay held fixed: they don't pay it, so about 0 means it
-*          doesn't reach marriages directly
-*      P2  new cohabitations in c (one moved in, both moved, all) on the
-*          premium, idxstay held fixed: its first stage
-*      D1p, D1h, P1p, P1h  D1 and P1 on the cells with log house prices
-*          (FHFA) in c, c-1 and c-2, without them (p) and with them held
-*          fixed by group (h). Compare h with p, which share cells. Owners pay
-*          no rent: if their slope on rent falls toward 0 with prices held
-*          fixed, it was housing wealth; if it stays, a wider local boom.
-*    Results: ncm_dresults (one row per slope or difference).
+*    Weights: the weighted couples (people) behind each rate. Every row is on
+*    cells with all three rates (s_d).
+*      D1   market rent (`mainrent') in c, c-1 and c-2: each group's slope on
+*           rent in c and the three differences
+*      D1s  D1 as a subtraction: the established group's slope is taken as
+*           rent's direct effect on new couples too, so
+*               q1 = q0 + (new - established) / s,
+*           the extra couples' marriage rate in c+1 (q0: new renters' mean
+*           rate). s = slope of p_both (the extra couples) / mean p_bany (the
+*           pool they join), both per 1,000 people, on the same cells. The
+*           stack gets p_both as a fourth group (weighted by people), so
+*           Cov(new - established, slope of p_both) is estimated and the
+*           Fieller set for q1 counts s's error. Done twice: less established
+*           renters (same tenure; their slope also carries continuing-tenant
+*           rents), and less established owners (the boom channel alone).
+*           s counts every couple who both moved, renters or not; if the
+*           extra couples are mostly renters, s is too small and q1 - q0 too
+*           far from 0 (in either direction).
+*    Results: ncm_dresults (one row per slope, difference or implied rate).
 *==============================================================================
-di as txt _n "{hline 78}" _n "4b. D and P rows: couples by time in their home" _n "{hline 78}"
+di as txt _n "{hline 78}" _n "4b. D rows: couples by time in their home" _n "{hline 78}"
 capture erase "`outdir'/ncm_dresults`tag'.dta"
 gen byte s_d = rsample & f1_rnr < . & f1_rer < . & f1_reo < .
 quietly count if s_d
 local nd = r(N)
-if `nd' == 0 di as txt "No cells with all three D rates: no D or P rows."
+if `nd' == 0 di as txt "No cells with all three D rates: no D rows."
 else {
     tempname D
     postfile `D' str4 id str60 spec str40 term double(b se p) long(N G) ///
-        using "`outdir'/ncm_dresults`tag'.dta", replace
+        double(lo hi) byte settype using "`outdir'/ncm_dresults`tag'.dta", replace
 
     * Descriptives on D1's cells
     di as txt "D1 cells: " `nd' ". Marriage rates in c+1 (weighted by the couples behind them):"
@@ -1199,184 +1207,63 @@ else {
     di as txt "Leakage, at most: new couples of c as a share of the established groups in c+1:"
     di as txt "  renters " as res %5.1f 100 * `lk_r' as txt "%, owners " ///
         as res %5.1f 100 * `lk_o' as txt "%"
-    * What the difference would be if the extra couples never married: s from
-    * new couples who both moved (p_both, the extra couples) over every
-    * cohabiting couple who both moved (p_bany, the pool the new cohort comes
-    * from), on D1's cells
-    quietly reghdfe p_both `rents' if s_d [aw = pop], absorb(`fe') vce(cluster metro)
-    local sx = _b[rent_t]
-    quietly summarize p_bany if s_d [aw = pop]
-    local sh = `sx' / r(mean)
-    local imp = -`m_nr' * `sh'
+    * The pool the extra couples join: every cohabiting couple who both moved
+    * (p_bany), per 1,000 people, on D1's cells
+    quietly summarize p_bany if s_d & p_both < . [aw = pop]
+    local pool = r(mean)
 
-    * D1-D3: stacked
     preserve
-        local keepd metro agegrp year division s_d `rents' f1_rnr f1_rer f1_reo ///
-            f1_wnr f1_wer f1_weo
-        if `hasprem' local keepd `keepd' ct_t ct_t1 ct_t2 mk_t mk_t1 mk_t2 prem_t
-        if `hasp' local keepd `keepd' hp_t hp_t1 hp_t2
-        keep `keepd'
-        rename (f1_rnr f1_rer f1_reo f1_wnr f1_wer f1_weo) (rate1 rate2 rate3 wt1 wt2 wt3)
+        keep metro agegrp year division s_d `rents' f1_rnr f1_rer f1_reo ///
+            f1_wnr f1_wer f1_weo p_both pop
+        rename (f1_rnr f1_rer f1_reo p_both f1_wnr f1_wer f1_weo pop) ///
+            (rate1 rate2 rate3 rate4 wt1 wt2 wt3 wt4)
         quietly reshape long rate wt, i(metro agegrp year) j(grp)
         local dabs metro#agegrp#grp division#year#agegrp#grp
-        * Group-specific regressors: x_g1, x_g2, x_g3
+        * Group-specific regressors: x_g1-x_g4 (group 4, p_both, is for D1s)
         local d1x
+        local d4x
         foreach v of local rents {
-            forvalues g = 1/3 {
+            forvalues g = 1/4 {
                 quietly gen double `v'_g`g' = `v' * (grp == `g')
-                local d1x `d1x' `v'_g`g'
+                if `g' <= 3 local d1x `d1x' `v'_g`g'
+                local d4x `d4x' `v'_g`g'
             }
         }
+
+        * D1: the three groups
         di as txt _n "D1: marriage rates in c+1 on market rent (`mainrent') in c, c-1 and c-2"
-        quietly reghdfe rate `d1x' if s_d [aw = wt], absorb(`dabs') vce(cluster metro)
-        local sd1 "Market rent (`mainrent') in c"
-        _dlin `D' D1 "`sd1'" "new renters" "rent_t_g1"
-        _dlin `D' D1 "`sd1'" "established renters" "rent_t_g2"
-        _dlin `D' D1 "`sd1'" "established owners" "rent_t_g3"
-        _dlin `D' D1 "`sd1'" "new - established renters" "rent_t_g1 - rent_t_g2"
-        _dlin `D' D1 "`sd1'" "new - established owners" "rent_t_g1 - rent_t_g3"
-        _dlin `D' D1 "`sd1'" "established renters - owners" "rent_t_g2 - rent_t_g3"
+        quietly reghdfe rate `d1x' if s_d & grp <= 3 [aw = wt], absorb(`dabs') ///
+            vce(cluster metro)
+        _d1post `D' D1 "Market rent (`mainrent') in c"
+
+        * D1s: the subtraction, with p_both as the fourth group
+        quietly reghdfe rate `d4x' if s_d [aw = wt], absorb(`dabs') vce(cluster metro)
+        local sb  = _b[rent_t_g4]
+        local ssb = _se[rent_t_g4]
+        local sh  = `sb' / `pool'
+        local psb = 2 * ttail(e(df_r), abs(`sb' / `ssb'))
+        di as txt _n "D1s: D1 as a subtraction. Rent's direct effect, measured on couples together"
+        di as txt "before c, is taken out of new renters' slope; what is left is s x (q1 - q0)."
+        di as txt "    s, share of the new cohort rent adds per log point: " as res %6.3f `sh' ///
+            as txt " (" as res %5.3f `ssb' / `pool' as txt "), p " as res %5.3f `psb'
+        di as txt "        (p_both slope " as res %6.3f `sb' as txt " over mean p_bany " ///
+            as res %6.2f `pool' as txt ", per 1,000 people)"
+        di as txt "    q0, new renters' mean marriage rate in c+1:          " as res %6.3f `m_nr'
         quietly lincom rent_t_g1 - rent_t_g2
+        local imp = -`m_nr' * `sh'
         local tsd = `imp' / r(se)
-        di as txt "    If the extra couples never married, new - established would be about " ///
-            as res %6.3f `imp' as txt " (= -" as res %5.3f `m_nr' as txt " x s, s = " ///
-            as res %5.3f `sh' as txt "): " as res %4.1f `tsd' as txt " SE."
-
-        * D1p and D1h: D1 on the cells with house prices in c, c-1 and c-2,
-        * without them (D1p) and with them held fixed, by group (D1h). D1p
-        * against D1 shows what the price cells alone change; D1h against D1p,
-        * what holding prices fixed changes. Owners pay no rent, so an owner
-        * slope that falls toward 0 in D1h points to housing wealth.
-        if `hasp' {
-            gen byte s_h = s_d & hp_t < . & hp_t1 < . & hp_t2 < .
-            quietly count if s_h & grp == 1
-            local nh = r(N)
-            quietly count if s_d & grp == 1
-            di as txt _n "D1p and D1h: the cells with house prices, " `nh' " of D1's " r(N)
-            di as txt _n "D1p: D1 on the cells with house prices"
-            quietly reghdfe rate `d1x' if s_h [aw = wt], absorb(`dabs') vce(cluster metro)
-            _d1post `D' D1p "Market rent in c, cells with house prices"
-            local hx
-            foreach v in hp_t hp_t1 hp_t2 {
-                forvalues g = 1/3 {
-                    quietly gen double `v'_g`g' = `v' * (grp == `g')
-                    local hx `hx' `v'_g`g'
-                }
-            }
-            di as txt _n "D1h: D1p with log house prices in c, c-1 and c-2 held fixed"
-            quietly reghdfe rate `d1x' `hx' if s_h [aw = wt], absorb(`dabs') vce(cluster metro)
-            local sdh "Market rent in c, house prices held fixed"
-            _d1post `D' D1h "`sdh'"
-            _dlin `D' D1h "`sdh'" "new renters: house prices in c" "hp_t_g1"
-            _dlin `D' D1h "`sdh'" "established renters: house prices in c" "hp_t_g2"
-            _dlin `D' D1h "`sdh'" "established owners: house prices in c" "hp_t_g3"
-        }
-
-        if `hasprem' {
-            gen byte s_p = s_d & ct_t < . & ct_t1 < . & ct_t2 < . & mk_t < . & mk_t1 < . ///
-                & mk_t2 < .
-            quietly count if s_p & grp == 1
-            di as txt _n "D2 and D3 cells (with the premium): " r(N)
-            * D2: each group's own rent (owners left out)
-            quietly gen double or_t  = cond(grp == 1, mk_t,  ct_t)
-            quietly gen double or_t1 = cond(grp == 1, mk_t1, ct_t1)
-            quietly gen double or_t2 = cond(grp == 1, mk_t2, ct_t2)
-            local d2x
-            foreach v in or_t or_t1 or_t2 {
-                forvalues g = 1/2 {
-                    quietly gen double `v'_g`g' = `v' * (grp == `g')
-                    local d2x `d2x' `v'_g`g'
-                }
-            }
-            di as txt _n "D2: own rent in c, c-1 and c-2 (new renters idx2c, established renters idxstay)"
-            quietly reghdfe rate `d2x' if s_p & grp <= 2 [aw = wt], absorb(`dabs') ///
-                vce(cluster metro)
-            local sd2 "Own rent in c (idx2c, idxstay)"
-            _dlin `D' D2 "`sd2'" "new renters (idx2c)" "or_t_g1"
-            _dlin `D' D2 "`sd2'" "established renters (idxstay)" "or_t_g2"
-            _dlin `D' D2 "`sd2'" "new - established renters" "or_t_g1 - or_t_g2"
-            * D3: the premium, idxstay held fixed
-            local d3x
-            foreach v in prem_t ct_t ct_t1 ct_t2 {
-                forvalues g = 1/3 {
-                    quietly gen double `v'_g`g' = `v' * (grp == `g')
-                    local d3x `d3x' `v'_g`g'
-                }
-            }
-            di as txt _n "D3: new-lease premium in c (idx2c - idxstay), idxstay in c, c-1, c-2 held fixed"
-            quietly reghdfe rate `d3x' if s_p [aw = wt], absorb(`dabs') vce(cluster metro)
-            local sd3 "Premium in c (idx2c - idxstay)"
-            _dlin `D' D3 "`sd3'" "new renters" "prem_t_g1"
-            _dlin `D' D3 "`sd3'" "established renters (should be ~0)" "prem_t_g2"
-            _dlin `D' D3 "`sd3'" "established owners (should be ~0)" "prem_t_g3"
-            _dlin `D' D3 "`sd3'" "new - established renters" "prem_t_g1 - prem_t_g2"
-        }
+        di as txt "    If the extra couples never married (q1 = 0), new - established would be"
+        di as txt "    about " as res %6.3f `imp' as txt " (= -q0 x s): " as res %4.1f `tsd' ///
+            as txt " SE of new - established renters."
+        post `D' ("D1s") ("Subtraction: q1 = q0 + (new - established) / s") ///
+            ("s (share added per log point)") (`sh') (`ssb' / `pool') (`psb') ///
+            (e(N)) (e(N_clust)) (.) (.) (.)
+        post `D' ("D1s") ("Subtraction: q1 = q0 + (new - established) / s") ///
+            ("q0 (new renters' mean rate)") (`m_nr') (.) (.) (e(N)) (e(N_clust)) ///
+            (.) (.) (.)
+        _dsub `D' "established renters" rent_t_g2 `pool' `m_nr'
+        _dsub `D' "established owners" rent_t_g3 `pool' `m_nr'
     restore
-
-    if `hasprem' {
-        * P1: established couples' marriage rates in c on the premium in c
-        preserve
-            local hkeep
-            if `hasp' local hkeep hp_t hp_t1 hp_t2
-            keep metro agegrp year division rsample prem_t ct_t ct_t1 ct_t2 r0_er r0_eo ///
-                w0_er w0_eo `hkeep'
-            gen byte s_p0 = rsample & r0_er < . & r0_eo < . & prem_t < . & ct_t1 < . ///
-                & ct_t2 < .
-            rename (r0_er r0_eo w0_er w0_eo) (rate2 rate3 wt2 wt3)
-            quietly reshape long rate wt, i(metro agegrp year) j(grp)
-            local p1x
-            foreach v in prem_t ct_t ct_t1 ct_t2 {
-                foreach g in 2 3 {
-                    quietly gen double `v'_g`g' = `v' * (grp == `g')
-                    local p1x `p1x' `v'_g`g'
-                }
-            }
-            di as txt _n "P1: established couples' marriage rates in c on the premium in c, idxstay held fixed"
-            quietly reghdfe rate `p1x' if s_p0 [aw = wt], ///
-                absorb(metro#agegrp#grp division#year#agegrp#grp) vce(cluster metro)
-            local sp1 "Same-year rates on the premium in c"
-            _dlin `D' P1 "`sp1'" "established renters (should be ~0)" "prem_t_g2"
-            _dlin `D' P1 "`sp1'" "established owners (should be ~0)" "prem_t_g3"
-            * P1p and P1h: P1 on the cells with house prices, without them and
-            * with them held fixed
-            if `hasp' {
-                gen byte s_p0h = s_p0 & hp_t < . & hp_t1 < . & hp_t2 < .
-                di as txt _n "P1p: P1 on the cells with house prices"
-                quietly reghdfe rate `p1x' if s_p0h [aw = wt], ///
-                    absorb(metro#agegrp#grp division#year#agegrp#grp) vce(cluster metro)
-                local sp1p "Same-year rates on the premium, cells with house prices"
-                _dlin `D' P1p "`sp1p'" "established renters" "prem_t_g2"
-                _dlin `D' P1p "`sp1p'" "established owners" "prem_t_g3"
-                local hx1
-                foreach v in hp_t hp_t1 hp_t2 {
-                    foreach g in 2 3 {
-                        quietly gen double `v'_g`g' = `v' * (grp == `g')
-                        local hx1 `hx1' `v'_g`g'
-                    }
-                }
-                di as txt _n "P1h: P1p with log house prices in c, c-1 and c-2 held fixed"
-                quietly reghdfe rate `p1x' `hx1' if s_p0h [aw = wt], ///
-                    absorb(metro#agegrp#grp division#year#agegrp#grp) vce(cluster metro)
-                local sp1h "Same-year rates on the premium, house prices held fixed"
-                _dlin `D' P1h "`sp1h'" "established renters" "prem_t_g2"
-                _dlin `D' P1h "`sp1h'" "established owners" "prem_t_g3"
-                _dlin `D' P1h "`sp1h'" "established renters: house prices in c" "hp_t_g2"
-                _dlin `D' P1h "`sp1h'" "established owners: house prices in c" "hp_t_g3"
-            }
-        restore
-
-        * P2: first stage on the premium, cells as the U rows (per 1,000 people)
-        gen byte s_p2 = rsample & prem_t < . & ct_t1 < . & ct_t2 < . & p_new < .
-        di as txt _n "P2: new cohabitations in c on the premium in c, idxstay in c, c-1, c-2 held fixed"
-        local sp2 "First stage on the premium in c"
-        foreach y in p_one p_both p_new {
-            quietly reghdfe `y' prem_t ct_t ct_t1 ct_t2 if s_p2 [aw = pop], absorb(`fe') ///
-                vce(cluster metro)
-            _dlin `D' P2 "`sp2'" "`y': premium" "prem_t"
-            _dlin `D' P2 "`sp2'" "`y': idxstay in c" "ct_t"
-        }
-        drop s_p2
-    }
     postclose `D'
 }
 drop s_d
@@ -1467,11 +1354,13 @@ if !_rc {
         use "`outdir'/ncm_dresults`tag'.dta", clear
         if _N > 0 {
             export delimited using "`outdir'/ncm_dresults`tag'.csv", replace
-            format b se %8.4f
+            format b se lo hi %8.4f
             format p %5.2f
-            di as txt _n "D. Couples by time in their home: marriage rates in c+1 (D1-D3), or in c"
-            di as txt "(P1), and new cohabitations in c (P2, per 1,000 people), per log point."
-            list id term b se p N G, noobs abbreviate(8) sepby(id)
+            di as txt _n "D. Couples by time in their home. D1: marriage rates in c+1 on rent in c,"
+            di as txt "per log point. D1s: the subtraction, q1 = q0 + (new - established) / s, the"
+            di as txt "extra couples' marriage rate in c+1; lo, hi: its Fieller 95% set (settype 2:"
+            di as txt "every value outside (lo, hi); 3: every value); p of q1: q1 = 0."
+            list id term b se p lo hi settype N G, noobs abbreviate(8) sepby(id)
         }
     restore
 }
@@ -1504,21 +1393,17 @@ di as txt "    another way; N4 tells which is likelier."
 di as txt "  D, marriage rates in c+1 by group (part D). Established groups formed"
 di as txt "    before c, so their slopes are rent's association with marriage apart"
 di as txt "    from the extra couples. new - established = s x (q1 - q0) + the"
-di as txt "    difference in direct effects; the log prints what it would be if the"
-di as txt "    extra couples never married, and how many SEs that is. Established"
-di as txt "    renters - owners: the cost of continuing-tenant rents over the boom"
-di as txt "    channel (owners pay no rent; rising rents also raise their wealth)."
-di as txt "    D2 assumes the same response per log point of each group's own rent."
-di as txt "    D3 and P1: established couples don't pay the new-lease premium, so"
-di as txt "    slopes about 0 mean it doesn't reach marriages directly, and the"
-di as txt "    premium is a cleaner source of variation than the rent level. P2 is"
-di as txt "    its first stage; moving into a partner's home keeps a continuing"
-di as txt "    lease, so a high premium should favor p_one over p_both."
-di as txt "    D1p/D1h and P1p/P1h: D1 and P1 on the cells with house prices, without"
-di as txt "    and with log house prices in c, c-1 and c-2 held fixed. Compare D1h with"
-di as txt "    D1p (same cells), not with D1. Owners' slope on rent falling toward 0"
-di as txt "    with prices held fixed (and their slope on prices positive) points to"
-di as txt "    housing wealth; an owner slope that stays points to a wider local boom."
+di as txt "    difference in direct effects. Established renters - owners: the cost of"
+di as txt "    continuing-tenant rents over the boom channel (owners pay no rent)."
+di as txt "  D1s, the subtraction. Assume rent's direct effect is the same for new"
+di as txt "    couples as for the established group; then q1 = q0 + (new - established)"
+di as txt "    / s is the extra couples' marriage rate in c+1. q1 near q0: they marry"
+di as txt "    like other new couples; near 0: they don't marry. The log prints what"
+di as txt "    new - established would be at q1 = 0 and how many SEs that is: well"
+di as txt "    below 2 and the subtraction can't tell the two apart. Less renters and"
+di as txt "    less owners bracket the direct effect: renters share the tenure but also"
+di as txt "    pay continuing-tenant rents; owners pay none. The assumption fails if"
+di as txt "    rent's direct effect is larger for couples who just set up a home."
 di as txt "  texp well below 2: the row can't tell its benchmark from zero, whatever its p."
 di as txt "  A set 'outside (lo, hi)' or 'every value': the first stage isn't significant"
 di as txt "    on that row's cells, so the data don't bound theta."
