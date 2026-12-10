@@ -948,7 +948,8 @@ gen double rent_t  = `mainrent'_l0
 gen double rent_t1 = `mainrent'_l1
 gen double rent_t2 = `mainrent'_l2
 gen double rent_f1 = `mainrent'_f1
-drop `mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1
+* The merged copies are dropped after the premium block below, which reads
+* idxstay_ and idx2c_ again when mainrent is one of them
 label var rent_t  "Log rent (`mainrent'), year c"
 label var rent_t1 "Log rent (`mainrent'), year c-1"
 label var rent_t2 "Log rent (`mainrent'), year c-2"
@@ -966,7 +967,6 @@ if `hasprem' {
     gen double mk_t1 = idx2c_l1
     gen double mk_t2 = idx2c_l2
     gen double prem_t = mk_t - ct_t
-    drop `pvars'
     label var ct_t   "Log continuing-tenant rent (idxstay), year c"
     label var ct_t1  "Log continuing-tenant rent (idxstay), year c-1"
     label var ct_t2  "Log continuing-tenant rent (idxstay), year c-2"
@@ -981,6 +981,14 @@ if `hasprem' {
     }
 }
 else di as txt "ncd_exposures has no idxstay or idx2c (rerun new_cohab_desc.do): no D2, D3 or P rows."
+if inlist("`mainrent'", "idxstay", "idx2c") & `hasprem' {
+    di as txt "Note: mainrent = `mainrent' is one of the premium's two indexes, so rent_t"
+    di as txt "  repeats ct_t or mk_t and D2, D3 and P compare rent with itself. Set mainrent"
+    di as txt "  to idx2 or lnR_all for those rows."
+}
+foreach v in `mainrent'_l0 `mainrent'_l1 `mainrent'_l2 `mainrent'_f1 `pvars' {
+    capture drop `v'
+}
 * D1h and P1h: log house prices in c, c-1 and c-2 (FHFA: CBSA index for
 * metros, State Nonmetropolitan index for state remainders when
 * new_cohab_desc.do found hpi_rem)
