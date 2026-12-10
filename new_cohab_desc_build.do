@@ -49,13 +49,19 @@
 *      1e. New cohabitations whose movers all moved within the unit, and
 *          couples who both moved from the same MIGPUMA within it, cohabiting
 *          and married (the same-metro rows)
-*   2a. ACS rent indexes (lnR_all, idx2)
+*      1f. Householders' MOVEDIN, whether they live with an unmarried
+*          partner, and tenure (nc_hhinfo: the continuing-tenant and cleaned
+*          market indexes in 2a, and new_cohab_marriage.do's D rows)
+*   2a. ACS rent indexes (lnR_all, idx2; with nc_hhinfo also idxstay, the
+*       continuing-tenant index, and idx2c, idx2 without cohabiting
+*       householders)
 *
 * Writes to outdir. Also built by new_cohab.do, so either file builds them
 * once: nc_cpuma_msa, nc_msa_titles, nc_metros, nc_metro_division,
 * nc_popcells, nc_hhmovedin, nc_employment, nc_rents. Built only here:
-* nc_plcells, nc_income, nc_stcells, nc_smcells. Rebuilt every run: nc_fhfa,
-* nc_zori.
+* nc_plcells, nc_income, nc_stcells, nc_smcells, nc_hhinfo. Rebuilt every
+* run: nc_fhfa, nc_zori. nc_rents is also rebuilt when nc_hhinfo exists but
+* nc_rents lacks idxstay or idx2c (for example, when new_cohab.do built it).
 * (new_cohab.do also builds nc_persons, the stayers for its section B, in
 * its person pass; nothing here uses them.) Names end in 0010, or 0010r with
 * remainders.
@@ -1274,6 +1280,61 @@ if `need' {
     }
 }
 
+*------------------------------------------------------------------------------
+* 1f. Householders (nc_hhinfo), one record per household: MOVEDIN, whether
+*     the householder lives with an unmarried partner (hhcohab), and tenure
+*     (OWNERSHP, from the household extract). Used by section 2a's
+*     continuing-tenant index (idxstay) and market index without cohabiting
+*     householders (idx2c), and by new_cohab_marriage.do's D rows (couples by
+*     how long they have lived in their home, and tenure). Needs MOVEDIN in
+*     every person extract. Built once; rebuild = 1 redoes it.
+*------------------------------------------------------------------------------
+di as txt _n "{hline 78}" _n "1f. Householders (nc_hhinfo)" _n "{hline 78}"
+capture confirm file "`outdir'/nc_hhinfo`tag'.dta"
+if _rc | `rebuild' == 1 {
+    local hiok 1
+    foreach f of local pextracts {
+        quietly describe using "`f'", varlist
+        local vl `r(varlist)'
+        local okm : list posof "movedin" in vl
+        if `okm' == 0 local hiok 0
+    }
+    if !`hiok' {
+        capture erase "`outdir'/nc_hhinfo`tag'.dta"
+        di as txt "movedin is not in every person extract: no nc_hhinfo, so no idxstay or idx2c,"
+        di as txt "and no D rows in new_cohab_marriage.do."
+    }
+    else {
+        tempfile hio hia
+        use year serial ownershp if inrange(year, `hhfirst', `lastyear') using "`hextract'", clear
+        bysort year serial: keep if _n == 1
+        save `hio'
+        local k 0
+        foreach f of local pextracts {
+            local ++k
+            di as txt "Reading householders from `f' (" c(current_time) ")"
+            use year serial gq relate marst sploc movedin if relate == 1 ///
+                & inrange(year, `hhfirst', `lastyear') & inlist(gq, 1, 2, 5) using "`f'", clear
+            if `use2020' == 0 quietly drop if year == 2020
+            * SPLOC links the householder and an unmarried partner, as in section 1
+            gen byte hhcohab = sploc > 0 & marst > 2
+            keep year serial movedin hhcohab
+            if `k' > 1 append using `hia'
+            save `hia', replace
+        }
+        use `hia', clear
+        bysort year serial: keep if _n == 1
+        merge 1:1 year serial using `hio', keepusing(ownershp) keep(master match) nogen
+        label var movedin  "Householder's MOVEDIN"
+        label var hhcohab  "Householder lives with an unmarried partner"
+        label var ownershp "Tenure (OWNERSHP: 1 owned, 2 rented)"
+        compress
+        save "`outdir'/nc_hhinfo`tag'.dta", replace
+        quietly count
+        di as txt "nc_hhinfo: " r(N) " households."
+    }
+}
+
 *==============================================================================
 * 2a. ACS rent indexes (1999 dollars) from cash renter households:
 *        lnR_all  fixed-weight index of 1-3 bedroom medians, all cash renters
@@ -1282,11 +1343,34 @@ if `need' {
 *                 within 23 months (MOVEDIN 1-2), with unit x bedroom (0-4)
 *                 effects and a division x year second-year discount, as in
 *                 tenure_contrast.do; levels made comparable across units
-*    Built once; set rebuild = 1 to rebuild.
+*      With nc_hhinfo (section 1f), two more, built the same way:
+*        idxstay  continuing tenants: householder moved in 2+ years ago
+*                 (MOVEDIN 3-7), with division x year shifts for 5-9 and 10+
+*                 years in the home (sitting tenants' rents fall further
+*                 behind the market the longer they stay)
+*        idx2c    idx2 without households whose householder lives with an
+*                 unmarried partner, so new couples' own rents don't enter
+*                 the market index
+*      idx2c - idxstay is the new-lease premium: what signing a new lease
+*      costs over staying put (new_cohab_marriage.do's D3 and P rows).
+*    Built once; set rebuild = 1 to rebuild. Also rebuilt when nc_hhinfo
+*    exists and nc_rents lacks idxstay or idx2c.
 *==============================================================================
 di as txt _n "{hline 78}" _n "2a. ACS rent indexes" _n "{hline 78}"
 capture confirm file "`outdir'/nc_rents`tag'.dta"
-if _rc | `rebuild' == 1 {
+local rneed = _rc != 0 | `rebuild' == 1
+capture confirm file "`outdir'/nc_hhinfo`tag'.dta"
+local hashi = _rc == 0
+if !`rneed' & `hashi' {
+    quietly describe using "`outdir'/nc_rents`tag'.dta", varlist
+    local rvl0 `r(varlist)'
+    foreach v in idxstay idx2c {
+        local okv : list v in rvl0
+        if !`okv' local rneed 1
+    }
+    if `rneed' di as txt "nc_rents`tag'.dta has no idxstay or idx2c: rebuilding the rent indexes."
+}
+if `rneed' {
     use year serial hhwt gq cpuma0010 ownershp rentgrs bedrooms cpi99 ///
         if inrange(year, `hhfirst', `lastyear') & inlist(gq, 1, 2, 5) & ownershp == 2 ///
         & rentgrs > 0 & rentgrs < . using "`hextract'", clear
@@ -1327,6 +1411,63 @@ if _rc | `rebuild' == 1 {
     drop ncell
     save `iall'
 
+    * idxstay and idx2c (need nc_hhinfo): the same regression as idx2 below,
+    * on continuing tenants (with shifts for longer stays) and on recent
+    * movers without cohabiting householders
+    if `hashi' {
+        tempfile ist inew
+        * idxstay
+        use `ren', clear
+        merge m:1 year serial using "`outdir'/nc_hhinfo`tag'.dta", keepusing(movedin) ///
+            keep(match) nogen
+        keep if inrange(br, 0, 4) & inrange(movedin, 3, 7)
+        gen byte d4 = movedin == 4                       // 5-9 years in the home
+        gen byte d5 = movedin >= 5                       // 10+ years
+        egen long my = group(metro year)
+        egen long mb = group(metro br)
+        egen long dy = group(division year)
+        reghdfe lnr [aw = hhwt], absorb(a = my bm = mb dy#c.d4 dy#c.d5) residuals(e)
+        gen double _wb = hhwt * bm
+        gen double _w  = hhwt * (bm < .)
+        bysort metro: egen double _swb = total(_wb)
+        bysort metro: egen double _sw  = total(_w)
+        gen double lvl = a + _swb / _sw
+        gen double w2e2 = (hhwt * e)^2
+        gen byte one = 1
+        collapse (mean) idxstay = lvl (sum) sw = hhwt sw2e2 = w2e2 (count) nst = one, ///
+            by(metro year)
+        gen double vst = sw2e2 / sw^2
+        replace idxstay = . if nst < `mincell_mkt'
+        replace vst     = . if idxstay == .
+        keep metro year idxstay vst nst
+        save `ist'
+        * idx2c
+        use `ren', clear
+        merge m:1 year serial using "`outdir'/nc_hhinfo`tag'.dta", ///
+            keepusing(movedin hhcohab) keep(match) nogen
+        keep if inrange(br, 0, 4) & inlist(movedin, 1, 2) & hhcohab == 0
+        gen byte m2 = movedin == 2
+        egen long my = group(metro year)
+        egen long mb = group(metro br)
+        egen long dy = group(division year)
+        reghdfe lnr [aw = hhwt], absorb(a = my bm = mb dy#c.m2) residuals(e)
+        gen double _wb = hhwt * bm
+        gen double _w  = hhwt * (bm < .)
+        bysort metro: egen double _swb = total(_wb)
+        bysort metro: egen double _sw  = total(_w)
+        gen double lvl = a + _swb / _sw
+        gen double w2e2 = (hhwt * e)^2
+        gen byte one = 1
+        collapse (mean) idx2c = lvl (sum) sw = hhwt sw2e2 = w2e2 (count) n2c = one, ///
+            by(metro year)
+        gen double v2c = sw2e2 / sw^2
+        replace idx2c = . if n2c < `mincell_mkt'
+        replace v2c   = . if idx2c == .
+        keep metro year idx2c v2c n2c
+        merge 1:1 metro year using `ist', nogen
+        save `inew'
+    }
+
     * idx2
     capture confirm file "`outdir'/nc_hhmovedin`tag'.dta"
     if !_rc {
@@ -1363,10 +1504,26 @@ if _rc | `rebuild' == 1 {
         gen double idx2 = .
         di as txt "No MOVEDIN file: idx2 is not built."
     }
+    if `hashi' merge 1:1 metro year using `inew', nogen
+    else di as txt "No nc_hhinfo: idxstay and idx2c are not built."
     label var lnR_all "Log rent index, all cash renters (1-3 BR medians, 1999 dollars)"
     label var nR_all  "Renter households in the lnR_all cells"
     label var idx2    "Log market rent index: movers within 23 months (typical unit, 1999 dollars)"
     capture label var v2 "Sampling variance of idx2"
     capture label var n2 "Households behind idx2"
+    capture label var idxstay "Log continuing-tenant rent index: householder in the home 2+ years"
+    capture label var vst     "Sampling variance of idxstay"
+    capture label var nst     "Households behind idxstay"
+    capture label var idx2c   "Log market rent index without cohabiting householders (idx2's method)"
+    capture label var v2c     "Sampling variance of idx2c"
+    capture label var n2c     "Households behind idx2c"
+    capture confirm variable idxstay idx2c
+    if !_rc {
+        gen double _prem = idx2c - idxstay
+        quietly summarize _prem
+        di as txt "New-lease premium (idx2c - idxstay), unit-years with both: mean " ///
+            as res %6.3f r(mean) as txt ", sd " as res %6.3f r(sd) as txt ", N " as res r(N)
+        drop _prem
+    }
     save "`outdir'/nc_rents`tag'.dta", replace
 }
